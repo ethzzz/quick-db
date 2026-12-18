@@ -1,0 +1,42 @@
+{
+  "name": "quick-db",
+  "version": "1.2.0",
+  "description": "QuickDB — 表单化点选式 MySQL / Redis Windows 桌面开发工作台",
+  "main": "dist-electron/main/index.cjs",
+  "author": "QuickDB",
+  "license": "MIT",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build:renderer": "vite build",
+    "build:icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-ico.ps1",
+    "build": "npm run typecheck && npm run build:electron && npm run build:renderer",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "test": "vitest run",
+    "package:win": "npm run build && electron-builder --win --x64 --publish never",
+    "package:dir": "npm run build && electron-builder --win --dir"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "ioredis": "^6.2.0",
+    "mysql2": "^3.14.0"
+  },
+  "devDependencies": {
+    "@ant-design/icons": "^5.6.1",
+    "@types/node": "^22.13.0",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "antd": "^5.24.0",
+    "dayjs": "^1.11.13",
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.25.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.8",
+    "zustand": "^5.0.3"
+  }
+}

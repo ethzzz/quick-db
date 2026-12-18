@@ -1,0 +1,242 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Alert,
+  Button,
+  Empty,
+  Input,
+  Space,
+  Table,
+  Tag,
+  Typography,
+  message,
+} from 'antd';
+import {
+  ClearOutlined,
+  DownloadOutlined,
+  PlayCircleOutlined,
+  ThunderboltOutlined,
+} from '@ant-design/icons';
+import type { ExecuteSqlResult } from '@shared/types';
+import { qualifyTable } from '@shared/sqlBuilder';
+import { getApi, unwrap } from '@renderer/api/client';
+import { useAppStore } from '@renderer/store/useAppStore';
+
+export const SqlConsole: React.FC = () => {
+  const {
+    activeConnectionId,
+    activeDatabase,
+    activeTable,
+    pendingConsoleSql,
+    consumePendingConsoleSql,
+    refreshHistory,
+    refreshTables,
+    bumpDataRefresh,
+  } = useAppStore();
+
+  const [sql, setSql] = useState('SELECT NOW() AS server_time, VERSION() AS mysql_version;');
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<ExecuteSqlResult | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (pendingConsoleSql) {
+      setSql(pendingConsoleSql);
+      consumePendingConsoleSql();
+    }
+  }, [pendingConsoleSql, consumePendingConsoleSql]);
+
+  if (!activeConnectionId) {
+    return (
+      <div className="card-panel">
+        <Empty description="请先在左侧选择一个 MySQL 连接后使用 SQL 控制台" />
+      </div>
+    );
+  }
+
+  const handleRun = async () => {
+    const trimmed = sql.trim();
+    if (!trimmed) {
+      message.warning('请输入要执行的 SQL 语句');
+      return;
+    }
+    setRunning(true);
+    setErrorMsg(null);
+    try {
+      const res = await unwrap(
+        getApi().mysql.executeSql({
+          connectionId: activeConnectionId,
+          database: activeDatabase ?? undefined,
+          table: activeTable ?? undefined,
+          sql: trimmed,
+          category: 'RAW_SQL',
+          summary: `SQL 控制台执行 (${trimmed.slice(0, 48)}${trimmed.length > 48 ? '...' : ''})`,
+        })
+      );
+      setResult(res);
+      message.success(`${res.message || '执行成功'}（${res.durationMs}ms）`);
+      await refreshHistory();
+      if (/^\s*(create|alter|drop|truncate|rename)/i.test(trimmed)) {
+        await refreshTables();
+      }
+      if (/^\s*(insert|update|delete|truncate)/i.test(trimmed)) {
+        bumpDataRefresh();
+      }
+    } catch (err) {
+      setResult(null);
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const applySnippet = (snippet: string) => {
+    setSql(snippet);
+  };
+
+  const handleExportJson = () => {
+    if (!result?.rows) return;
+    const blob = new Blob([JSON.stringify(result.rows, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `quickdb-query-${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const fullTable =
+    activeDatabase && activeTable ? qualifyTable(activeDatabase, activeTable) : '`your_table`';
+
+  return (
+    <Space direction="vertical" style={{ width: '100%' }} size={12}>
+      <div className="card-panel">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
+            marginBottom: 10,
+          }}
+        >
+          <Space wrap size={6}>
+            <Typography.Text strong>SQL 快捷控制台</Typography.Text>
+            {activeDatabase && <Tag color="blue">当前库：{activeDatabase}</Tag>}
+            <Button
+              size="small"
+              icon={<ThunderboltOutlined />}
+              onClick={() => applySnippet(`SELECT * FROM ${fullTable} LIMIT 100;`)}
+            >
+              查前 100 条
+            </Button>
+            <Button
+              size="small"
+              onClick={() => applySnippet(`SHOW CREATE TABLE ${fullTable};`)}
+            >
+              查看建表语句
+            </Button>
+            <Button
+              size="small"
+              onClick={() => applySnippet(`SHOW INDEX FROM ${fullTable};`)}
+            >
+              查看索引
+            </Button>
+          </Space>
+
+          <Space>
+            <Button icon={<ClearOutlined />} onClick={() => setSql('')}>
+              清空
+            </Button>
+            <Button
+              type="primary"
+              icon={<PlayCircleOutlined />}
+              loading={running}
+              onClick={() => void handleRun()}
+            >
+              执行 SQL (Ctrl+Enter)
+            </Button>
+          </Space>
+        </div>
+
+        <Input.TextArea
+          rows={7}
+          value={sql}
+          onChange={(e) => setSql(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+              e.preventDefault();
+              void handleRun();
+            }
+          }}
+          placeholder="输入任意 MySQL 语句，支持多条语句以分号分隔..."
+          style={{
+            fontFamily: "'Cascadia Code', Consolas, monospace",
+            fontSize: 13,
+            background: '#0f172a',
+            color: '#e2e8f0',
+            borderRadius: 8,
+            padding: 12,
+          }}
+        />
+      </div>
+
+      {errorMsg && <Alert type="error" showIcon message="SQL 执行错误" description={errorMsg} />}
+
+      {result && (
+        <div className="card-panel">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: 10,
+            }}
+          >
+            <Space>
+              <Tag color="success">执行成功</Tag>
+              <Typography.Text>{result.message}</Typography.Text>
+              <Typography.Text type="secondary">耗时 {result.durationMs}ms</Typography.Text>
+            </Space>
+            {result.rows && result.rows.length > 0 && (
+              <Button size="small" icon={<DownloadOutlined />} onClick={handleExportJson}>
+                导出 JSON
+              </Button>
+            )}
+          </div>
+
+          {result.rows && result.columns && result.columns.length > 0 ? (
+            <Table
+              size="small"
+              scroll={{ x: 'max-content' }}
+              rowKey={(_, idx) => String(idx)}
+              dataSource={result.rows}
+              pagination={{ pageSize: 20, showSizeChanger: true }}
+              columns={result.columns.map((col) => ({
+                title: col,
+                dataIndex: col,
+                key: col,
+                ellipsis: true,
+                render: (val: unknown) =>
+                  val === null || val === undefined ? (
+                    <span className="null-pill">NULL</span>
+                  ) : typeof val === 'object' ? (
+                    JSON.stringify(val)
+                  ) : (
+                    String(val)
+                  ),
+              }))}
+            />
+          ) : (
+            <Typography.Text type="secondary">
+              非查询语句已提交完成，影响行数：{result.affectedRows ?? 0}
+              {result.insertId ? `，自增 ID：${result.insertId}` : ''}
+            </Typography.Text>
+          )}
+        </div>
+      )}
+    </Space>
+  );
+};

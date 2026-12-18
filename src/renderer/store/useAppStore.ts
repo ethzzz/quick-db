@@ -1,0 +1,465 @@
+import { create } from 'zustand';
+import type {
+  AdapterCapability,
+  AppInfo,
+  AppSettings,
+  ConnectionProfile,
+  DatabaseInfo,
+  OperationLog,
+  RedisDbInfo,
+  RedisKeyDetail,
+  RedisKeySummary,
+  RedisKeyType,
+  TableSchema,
+  TableSummary,
+} from '@shared/types';
+import { getApi, unwrap } from '@renderer/api/client';
+
+export type WorkspaceTab =
+  | 'data'
+  | 'designer'
+  | 'mock'
+  | 'sql'
+  | 'history'
+  | 'redis-keys'
+  | 'redis-mock'
+  | 'redis-console';
+
+export type DesignerMode = 'create' | 'alter';
+
+interface AppState {
+  adapters: AdapterCapability[];
+  connections: ConnectionProfile[];
+  activeConnectionId: string | null;
+
+  // MySQL state
+  databases: DatabaseInfo[];
+  activeDatabase: string | null;
+  tables: TableSummary[];
+  activeTable: string | null;
+  activeTableSchema: TableSchema | null;
+
+  // Redis state
+  redisDbs: RedisDbInfo[];
+  activeRedisDb: number;
+  redisKeys: RedisKeySummary[];
+  redisTotalDbSize: number;
+  redisPattern: string;
+  redisTypeFilter: RedisKeyType | 'all';
+  activeRedisKey: string | null;
+  activeRedisKeyDetail: RedisKeyDetail | null;
+  redisNewKeyTrigger: number;
+
+  historyLogs: OperationLog[];
+  settings: AppSettings;
+  appInfo: AppInfo | null;
+  pendingConsoleSql: string | null;
+  pendingRedisCommand: string | null;
+
+  activeTab: WorkspaceTab;
+  designerMode: DesignerMode;
+
+  loadingConnections: boolean;
+  loadingDatabases: boolean;
+  loadingTables: boolean;
+  loadingSchema: boolean;
+  loadingRedisDbs: boolean;
+  loadingRedisKeys: boolean;
+  loadingRedisKeyDetail: boolean;
+  dataRefreshTick: number;
+
+  init: () => Promise<void>;
+  refreshConnections: () => Promise<void>;
+  selectConnection: (connectionId: string | null) => Promise<void>;
+
+  // MySQL actions
+  refreshDatabases: (connectionId?: string) => Promise<void>;
+  selectDatabase: (database: string | null) => Promise<void>;
+  refreshTables: (database?: string) => Promise<void>;
+  selectTable: (table: string | null, preferredTab?: WorkspaceTab) => Promise<void>;
+  refreshActiveSchema: () => Promise<void>;
+  openCreateTableDesigner: () => void;
+  openAlterTableDesigner: (table: string) => Promise<void>;
+
+  // Redis actions
+  refreshRedisDbs: (connectionId?: string) => Promise<void>;
+  selectRedisDb: (db: number) => Promise<void>;
+  setRedisPattern: (pattern: string) => void;
+  setRedisTypeFilter: (typeFilter: RedisKeyType | 'all') => void;
+  refreshRedisKeys: (opts?: { db?: number; pattern?: string; typeFilter?: RedisKeyType | 'all' }) => Promise<void>;
+  selectRedisKey: (key: string | null) => Promise<void>;
+  refreshActiveRedisKeyDetail: () => Promise<void>;
+  triggerCreateRedisKey: () => void;
+
+  setActiveTab: (tab: WorkspaceTab) => void;
+  refreshHistory: () => Promise<void>;
+  bumpDataRefresh: () => void;
+  updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  replayInSqlConsole: (sql: string) => void;
+  consumePendingConsoleSql: () => void;
+  replayInRedisConsole: (cmd: string) => void;
+  consumePendingRedisCommand: () => void;
+}
+
+export const useAppStore = create<AppState>((set, get) => ({
+  adapters: [],
+  connections: [],
+  activeConnectionId: null,
+
+  databases: [],
+  activeDatabase: null,
+  tables: [],
+  activeTable: null,
+  activeTableSchema: null,
+
+  redisDbs: [],
+  activeRedisDb: 0,
+  redisKeys: [],
+  redisTotalDbSize: 0,
+  redisPattern: '*',
+  redisTypeFilter: 'all',
+  activeRedisKey: null,
+  activeRedisKeyDetail: null,
+  redisNewKeyTrigger: 0,
+
+  historyLogs: [],
+  settings: {
+    themeMode: 'system',
+    defaultPageSize: 20,
+    redisKeySeparator: ':',
+    redisTreeView: true,
+  },
+  appInfo: null,
+  pendingConsoleSql: null,
+  pendingRedisCommand: null,
+
+  activeTab: 'data',
+  designerMode: 'alter',
+
+  loadingConnections: false,
+  loadingDatabases: false,
+  loadingTables: false,
+  loadingSchema: false,
+  loadingRedisDbs: false,
+  loadingRedisKeys: false,
+  loadingRedisKeyDetail: false,
+  dataRefreshTick: 0,
+
+  init: async () => {
+    set({ loadingConnections: true });
+    try {
+      const api = getApi();
+      const [adapters, connections, historyLogs, settings, appInfo] = await Promise.all([
+        unwrap(api.adapters.list()),
+        unwrap(api.connections.list()),
+        unwrap(api.history.list(200)),
+        unwrap(api.settings.get()),
+        unwrap(api.system.getAppInfo()),
+      ]);
+      set({ adapters, connections, historyLogs, settings, appInfo });
+    } finally {
+      set({ loadingConnections: false });
+    }
+  },
+
+  refreshConnections: async () => {
+    set({ loadingConnections: true });
+    try {
+      const connections = await unwrap(getApi().connections.list());
+      const { activeConnectionId } = get();
+      const stillExists = connections.some((c) => c.id === activeConnectionId);
+      set({
+        connections,
+        ...(stillExists
+          ? {}
+          : {
+              activeConnectionId: null,
+              databases: [],
+              activeDatabase: null,
+              tables: [],
+              activeTable: null,
+              activeTableSchema: null,
+              redisDbs: [],
+              redisKeys: [],
+              activeRedisKey: null,
+              activeRedisKeyDetail: null,
+            }),
+      });
+    } finally {
+      set({ loadingConnections: false });
+    }
+  },
+
+  selectConnection: async (connectionId) => {
+    if (!connectionId) {
+      set({
+        activeConnectionId: null,
+        databases: [],
+        activeDatabase: null,
+        tables: [],
+        activeTable: null,
+        activeTableSchema: null,
+        redisDbs: [],
+        redisKeys: [],
+        activeRedisKey: null,
+        activeRedisKeyDetail: null,
+      });
+      return;
+    }
+
+    const conn = get().connections.find((c) => c.id === connectionId);
+    set({
+      activeConnectionId: connectionId,
+      databases: [],
+      activeDatabase: null,
+      tables: [],
+      activeTable: null,
+      activeTableSchema: null,
+      redisDbs: [],
+      redisKeys: [],
+      redisTotalDbSize: 0,
+      redisPattern: '*',
+      redisTypeFilter: 'all',
+      activeRedisKey: null,
+      activeRedisKeyDetail: null,
+    });
+
+    if (!conn) return;
+
+    if (conn.type === 'mysql') {
+      set({ activeTab: 'data' });
+      await get().refreshDatabases(connectionId);
+      if (conn.database) {
+        const hasDefault = get().databases.some((d) => d.name === conn.database);
+        if (hasDefault) {
+          await get().selectDatabase(conn.database);
+        }
+      }
+      return;
+    }
+
+    if (conn.type === 'redis') {
+      const defaultDb = conn.redisDb ?? 0;
+      set({ activeTab: 'redis-keys', activeRedisDb: defaultDb });
+      await get().refreshRedisDbs(connectionId);
+      await get().refreshRedisKeys({ db: defaultDb, pattern: '*', typeFilter: 'all' });
+    }
+  },
+
+  refreshDatabases: async (connectionId) => {
+    const targetId = connectionId ?? get().activeConnectionId;
+    if (!targetId) return;
+    set({ loadingDatabases: true });
+    try {
+      const databases = await unwrap(getApi().mysql.listDatabases(targetId));
+      set({ databases });
+    } finally {
+      set({ loadingDatabases: false });
+    }
+  },
+
+  selectDatabase: async (database) => {
+    if (!database) {
+      set({
+        activeDatabase: null,
+        tables: [],
+        activeTable: null,
+        activeTableSchema: null,
+      });
+      return;
+    }
+    set({
+      activeDatabase: database,
+      tables: [],
+      activeTable: null,
+      activeTableSchema: null,
+    });
+    await get().refreshTables(database);
+  },
+
+  refreshTables: async (database) => {
+    const connId = get().activeConnectionId;
+    const db = database ?? get().activeDatabase;
+    if (!connId || !db) return;
+    set({ loadingTables: true });
+    try {
+      const tables = await unwrap(getApi().mysql.listTables(connId, db));
+      set({ tables });
+    } finally {
+      set({ loadingTables: false });
+    }
+  },
+
+  selectTable: async (table, preferredTab) => {
+    const connId = get().activeConnectionId;
+    const db = get().activeDatabase;
+    if (!table || !connId || !db) {
+      set({ activeTable: null, activeTableSchema: null });
+      return;
+    }
+
+    set({
+      activeTable: table,
+      designerMode: 'alter',
+      ...(preferredTab ? { activeTab: preferredTab } : {}),
+    });
+    await get().refreshActiveSchema();
+  },
+
+  refreshActiveSchema: async () => {
+    const { activeConnectionId, activeDatabase, activeTable } = get();
+    if (!activeConnectionId || !activeDatabase || !activeTable) return;
+    set({ loadingSchema: true });
+    try {
+      const schema = await unwrap(
+        getApi().mysql.getTableSchema(activeConnectionId, activeDatabase, activeTable)
+      );
+      set({ activeTableSchema: schema });
+    } finally {
+      set({ loadingSchema: false });
+    }
+  },
+
+  openCreateTableDesigner: () => {
+    set({
+      designerMode: 'create',
+      activeTab: 'designer',
+    });
+  },
+
+  openAlterTableDesigner: async (table) => {
+    await get().selectTable(table, 'designer');
+    set({ designerMode: 'alter', activeTab: 'designer' });
+  },
+
+  // --- Redis actions ---
+  refreshRedisDbs: async (connectionId) => {
+    const targetId = connectionId ?? get().activeConnectionId;
+    if (!targetId) return;
+    set({ loadingRedisDbs: true });
+    try {
+      const redisDbs = await unwrap(getApi().redis.listDbs(targetId));
+      set({ redisDbs });
+    } finally {
+      set({ loadingRedisDbs: false });
+    }
+  },
+
+  selectRedisDb: async (db) => {
+    set({
+      activeRedisDb: db,
+      activeRedisKey: null,
+      activeRedisKeyDetail: null,
+    });
+    await get().refreshRedisKeys({ db });
+  },
+
+  setRedisPattern: (pattern) => set({ redisPattern: pattern }),
+  setRedisTypeFilter: (typeFilter) => set({ redisTypeFilter: typeFilter }),
+
+  refreshRedisKeys: async (opts) => {
+    const connId = get().activeConnectionId;
+    if (!connId) return;
+    const db = opts?.db ?? get().activeRedisDb;
+    const pattern = opts?.pattern ?? get().redisPattern;
+    const typeFilter = opts?.typeFilter ?? get().redisTypeFilter;
+
+    set({ loadingRedisKeys: true });
+    try {
+      const res = await unwrap(
+        getApi().redis.scanKeys({
+          connectionId: connId,
+          db,
+          pattern: pattern.trim() || '*',
+          typeFilter,
+          limit: 300,
+        })
+      );
+      set({
+        redisKeys: res.keys,
+        redisTotalDbSize: res.totalDbSize,
+      });
+    } finally {
+      set({ loadingRedisKeys: false });
+    }
+  },
+
+  selectRedisKey: async (key) => {
+    const { activeConnectionId, activeRedisDb } = get();
+    if (!key || !activeConnectionId) {
+      set({ activeRedisKey: null, activeRedisKeyDetail: null });
+      return;
+    }
+    set({ activeRedisKey: key, activeTab: 'redis-keys' });
+    await get().refreshActiveRedisKeyDetail();
+    // Keep DB reference consistent
+    if (get().activeRedisDb !== activeRedisDb) return;
+  },
+
+  refreshActiveRedisKeyDetail: async () => {
+    const { activeConnectionId, activeRedisDb, activeRedisKey } = get();
+    if (!activeConnectionId || !activeRedisKey) return;
+    set({ loadingRedisKeyDetail: true });
+    try {
+      const detail = await unwrap(
+        getApi().redis.getKeyDetail(activeConnectionId, activeRedisDb, activeRedisKey)
+      );
+      set({ activeRedisKeyDetail: detail });
+    } catch {
+      set({ activeRedisKeyDetail: null });
+    } finally {
+      set({ loadingRedisKeyDetail: false });
+    }
+  },
+
+  triggerCreateRedisKey: () => {
+    set((state) => ({
+      activeTab: 'redis-keys',
+      redisNewKeyTrigger: state.redisNewKeyTrigger + 1,
+    }));
+  },
+
+  setActiveTab: (tab) => {
+    set({ activeTab: tab });
+  },
+
+  refreshHistory: async () => {
+    try {
+      const historyLogs = await unwrap(getApi().history.list(200));
+      set({ historyLogs });
+    } catch {
+      // ignore transient errors
+    }
+  },
+
+  bumpDataRefresh: () => {
+    set((state) => ({ dataRefreshTick: state.dataRefreshTick + 1 }));
+  },
+
+  updateSettings: async (patch) => {
+    const optimistic = { ...get().settings, ...patch };
+    set({ settings: optimistic });
+    try {
+      const saved = await unwrap(getApi().settings.save(patch));
+      set({ settings: saved });
+    } catch {
+      // keep optimistic state if storage unavailable
+    }
+  },
+
+  replayInSqlConsole: (sql) => {
+    set({ pendingConsoleSql: sql, activeTab: 'sql' });
+  },
+
+  consumePendingConsoleSql: () => {
+    set({ pendingConsoleSql: null });
+  },
+
+  replayInRedisConsole: (cmd) => {
+    set({ pendingRedisCommand: cmd, activeTab: 'redis-console' });
+  },
+
+  consumePendingRedisCommand: () => {
+    set({ pendingRedisCommand: null });
+  },
+}));

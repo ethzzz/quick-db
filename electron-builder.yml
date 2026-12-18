@@ -1,0 +1,45 @@
+appId: com.quickdb.desktop
+productName: QuickDB
+copyright: Copyright © 2026 QuickDB
+asar: true
+compression: normal
+directories:
+  buildResources: build
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - build/icon.ico
+  - package.json
+win:
+  icon: build/icon.ico
+  # Windows 普通权限下跳过 winCodeSign（其包含 macOS 软链）；若已开启系统“开发者模式”或配置代码签名证书时可改为 true
+  signAndEditExecutable: false
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  artifactName: QuickDB-Setup-${version}-x64.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: QuickDB
+  language: "2052"
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+portable:
+  artifactName: QuickDB-Portable-${version}-x64.${ext}
+# 推送到 GitHub 后，GitHub Actions 会自动传入 publish=github 生成 latest.yml；
+# 如需在本地测试自动更新发布，也可取消下方注释并填写你的 GitHub 用户名与仓库名：
+# publish:
+#   - provider: github
+#     owner: your-github-username
+#     repo: quick-db
+#     releaseType: release

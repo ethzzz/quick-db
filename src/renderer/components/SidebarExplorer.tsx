@@ -1,0 +1,823 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Button,
+  Dropdown,
+  Empty,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Spin,
+  Tag,
+  Tooltip,
+  Typography,
+  message,
+} from 'antd';
+import {
+  ApartmentOutlined,
+  CopyOutlined,
+  DatabaseOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  ExperimentOutlined,
+  FolderOpenOutlined,
+  FolderOutlined,
+  KeyOutlined,
+  MoreOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SearchOutlined,
+  TableOutlined,
+  ToolOutlined,
+  UnorderedListOutlined,
+} from '@ant-design/icons';
+import type { ConnectionProfile, EnvironmentTag, RedisKeySummary, RedisKeyType, TableSummary } from '@shared/types';
+import { buildRedisPrefixTree, type RedisTreeNode } from '@shared/exportHelpers';
+import { formatTtl } from '@shared/redisHelpers';
+import { qualifyTable } from '@shared/sqlBuilder';
+import { getApi, unwrap } from '@renderer/api/client';
+import { useAppStore } from '@renderer/store/useAppStore';
+import { SqlPreviewModal } from './SqlPreviewModal';
+
+interface SidebarExplorerProps {
+  onOpenNewConnection: () => void;
+  onEditConnection: (conn: ConnectionProfile) => void;
+}
+
+const ENV_COLOR: Record<EnvironmentTag, string> = {
+  local: 'blue',
+  dev: 'cyan',
+  test: 'purple',
+  staging: 'orange',
+  prod: 'red',
+};
+
+const REDIS_TYPE_SHORT: Record<RedisKeyType, { label: string; color: string }> = {
+  string: { label: 'STR', color: 'blue' },
+  hash: { label: 'HASH', color: 'purple' },
+  list: { label: 'LIST', color: 'cyan' },
+  set: { label: 'SET', color: 'green' },
+  zset: { label: 'ZSET', color: 'orange' },
+  stream: { label: 'STRM', color: 'magenta' },
+  other: { label: 'OTH', color: 'default' },
+};
+
+const SYSTEM_DBS = new Set(['information_schema', 'mysql', 'performance_schema', 'sys']);
+
+export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
+  onOpenNewConnection,
+  onEditConnection,
+}) => {
+  const {
+    connections,
+    activeConnectionId,
+    databases,
+    activeDatabase,
+    tables,
+    activeTable,
+    redisDbs,
+    activeRedisDb,
+    redisKeys,
+    redisPattern,
+    activeRedisKey,
+    loadingDatabases,
+    loadingTables,
+    loadingRedisDbs,
+    loadingRedisKeys,
+    settings,
+    updateSettings,
+    selectConnection,
+    refreshConnections,
+    refreshDatabases,
+    selectDatabase,
+    refreshTables,
+    selectTable,
+    openCreateTableDesigner,
+    openAlterTableDesigner,
+    refreshRedisDbs,
+    selectRedisDb,
+    setRedisPattern,
+    refreshRedisKeys,
+    selectRedisKey,
+    triggerCreateRedisKey,
+    refreshHistory,
+  } = useAppStore();
+
+  const [tableSearch, setTableSearch] = useState('');
+  const [showSystemDbs, setShowSystemDbs] = useState(false);
+  const [createDbOpen, setCreateDbOpen] = useState(false);
+  const [creatingDb, setCreatingDb] = useState(false);
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
+  const [pendingDangerTable, setPendingDangerTable] = useState<{
+    table: TableSummary;
+    action: 'DROP' | 'TRUNCATE';
+    sql: string;
+  } | null>(null);
+  const [executingTableDanger, setExecutingTableDanger] = useState(false);
+  const [dbForm] = Form.useForm();
+
+  const redisKeyTree = useMemo(
+    () => buildRedisPrefixTree(redisKeys, settings.redisKeySeparator || ':'),
+    [redisKeys, settings.redisKeySeparator]
+  );
+
+  const toggleFolder = (folderId: string) => {
+    setExpandedFolders((prev) => ({ ...prev, [folderId]: !prev[folderId] }));
+  };
+
+  const activeConn = connections.find((c) => c.id === activeConnectionId) ?? null;
+
+  const visibleDatabases = useMemo(() => {
+    return showSystemDbs ? databases : databases.filter((d) => !SYSTEM_DBS.has(d.name));
+  }, [databases, showSystemDbs]);
+
+  const filteredTables = useMemo(() => {
+    const q = tableSearch.trim().toLowerCase();
+    if (!q) return tables;
+    return tables.filter(
+      (t) => t.name.toLowerCase().includes(q) || t.comment.toLowerCase().includes(q)
+    );
+  }, [tables, tableSearch]);
+
+  const handleSelectConn = async (connId: string) => {
+    try {
+      await selectConnection(connId);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '连接数据库失败');
+    }
+  };
+
+  const handleDeleteConn = async (id: string) => {
+    try {
+      await unwrap(getApi().connections.delete(id));
+      message.success('连接已删除');
+      await refreshConnections();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '删除失败');
+    }
+  };
+
+  const handleCloneConn = async (id: string) => {
+    try {
+      const cloned = await unwrap(getApi().connections.clone(id));
+      message.success(`已克隆连接：${cloned.name}`);
+      await refreshConnections();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '克隆连接失败');
+    }
+  };
+
+  const handleCreateDatabase = async () => {
+    if (!activeConnectionId) return;
+    try {
+      const vals = await dbForm.validateFields();
+      setCreatingDb(true);
+      await unwrap(
+        getApi().mysql.createDatabase({
+          connectionId: activeConnectionId,
+          name: vals.name.trim(),
+          charset: vals.charset,
+          collation: vals.collation,
+        })
+      );
+      message.success(`数据库 ${vals.name} 创建成功`);
+      setCreateDbOpen(false);
+      dbForm.resetFields();
+      await refreshDatabases();
+      await selectDatabase(vals.name.trim());
+      await refreshHistory();
+    } catch (err) {
+      if (err instanceof Error) {
+        message.error(err.message);
+      }
+    } finally {
+      setCreatingDb(false);
+    }
+  };
+
+  const handleDropOrTruncate = (table: TableSummary, action: 'DROP' | 'TRUNCATE') => {
+    if (!activeConnectionId || !activeDatabase) return;
+    const fullTable = qualifyTable(activeDatabase, table.name);
+    const sql =
+      action === 'DROP' ? `DROP TABLE ${fullTable};` : `TRUNCATE TABLE ${fullTable};`;
+    setPendingDangerTable({ table, action, sql });
+  };
+
+  const handleConfirmDangerTable = async () => {
+    if (!pendingDangerTable || !activeConnectionId || !activeDatabase) return;
+    const { table, action, sql } = pendingDangerTable;
+    setExecutingTableDanger(true);
+    try {
+      await unwrap(
+        getApi().mysql.executeSql({
+          connectionId: activeConnectionId,
+          database: activeDatabase,
+          table: table.name,
+          sql,
+          category: action === 'DROP' ? 'DROP_TABLE' : 'TRUNCATE_TABLE',
+          summary: action === 'DROP' ? `删除表 ${table.name}` : `清空表 ${table.name}`,
+        })
+      );
+      message.success(action === 'DROP' ? `已删除表 ${table.name}` : `已清空表 ${table.name}`);
+      setPendingDangerTable(null);
+      if (action === 'DROP' && activeTable === table.name) {
+        await selectTable(null);
+      }
+      await refreshTables();
+      await refreshHistory();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '执行失败');
+    } finally {
+      setExecutingTableDanger(false);
+    }
+  };
+
+  const renderRedisLeaf = (item: RedisKeySummary, displayLabel?: string, depth = 0) => {
+    const isActive = activeRedisKey === item.key;
+    const meta = REDIS_TYPE_SHORT[item.type] ?? REDIS_TYPE_SHORT.other;
+    return (
+      <div
+        key={item.key}
+        className={`sidebar-item ${isActive ? 'active' : ''}`}
+        style={{ paddingLeft: 10 + depth * 14 }}
+        onClick={() => void selectRedisKey(item.key)}
+      >
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 12.5,
+            }}
+          >
+            <Tag
+              color={meta.color}
+              style={{ margin: 0, fontSize: 10, padding: '0 4px', lineHeight: '16px' }}
+            >
+              {meta.label}
+            </Tag>
+            <Tooltip title={item.key}>
+              <span
+                style={{
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  fontFamily: 'monospace',
+                }}
+              >
+                {displayLabel ?? item.key}
+              </span>
+            </Tooltip>
+          </div>
+        </div>
+        <Typography.Text type="secondary" style={{ fontSize: 10, flexShrink: 0 }}>
+          {item.ttl === -1 ? '∞' : formatTtl(item.ttl)}
+        </Typography.Text>
+      </div>
+    );
+  };
+
+  const renderRedisTreeNodes = (nodes: RedisTreeNode[], depth = 0): React.ReactNode =>
+    nodes.map((node) => {
+      if (!node.isFolder) {
+        return renderRedisLeaf(node.item, node.label, depth);
+      }
+      const isOpen = Boolean(expandedFolders[node.id]);
+      return (
+        <div key={node.id}>
+          <div
+            className="sidebar-folder"
+            style={{ paddingLeft: 8 + depth * 14 }}
+            onClick={() => toggleFolder(node.id)}
+          >
+            <Space size={6} style={{ minWidth: 0 }}>
+              {isOpen ? (
+                <FolderOpenOutlined style={{ color: '#f59e0b' }} />
+              ) : (
+                <FolderOutlined style={{ color: '#f59e0b' }} />
+              )}
+              <span
+                style={{
+                  fontFamily: 'monospace',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {node.label}
+              </span>
+            </Space>
+            <Tag style={{ margin: 0, fontSize: 10, lineHeight: '16px' }}>{node.keyCount}</Tag>
+          </div>
+          {isOpen && renderRedisTreeNodes(node.children, depth + 1)}
+        </div>
+      );
+    });
+
+  return (
+    <aside className="app-sidebar">
+      {/* Connection Switcher */}
+      <div className="sidebar-section">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 8,
+          }}
+        >
+          <Typography.Text strong style={{ fontSize: 12, color: '#475569' }}>
+            数据源连接 ({connections.length})
+          </Typography.Text>
+          <Button type="primary" size="small" icon={<PlusOutlined />} onClick={onOpenNewConnection}>
+            新建连接
+          </Button>
+        </div>
+
+        <Select
+          style={{ width: '100%' }}
+          placeholder="选择已保存的连接..."
+          value={activeConnectionId ?? undefined}
+          onChange={(val) => void handleSelectConn(val)}
+          notFoundContent="暂无连接，请先点击新建连接"
+          options={connections.map((c) => ({
+            value: c.id,
+            label: (
+              <div className="select-option-row">
+                <span className="select-option-title" style={{ fontWeight: 500 }}>
+                  {c.name}
+                </span>
+                <span className="select-option-meta">
+                  <Tag color={c.type === 'mysql' ? 'geekblue' : 'volcano'} style={{ margin: 0 }}>
+                    {c.type.toUpperCase()}
+                  </Tag>
+                  <Tag color={ENV_COLOR[c.env]} style={{ margin: 0 }}>
+                    {c.env}
+                  </Tag>
+                </span>
+              </div>
+            ),
+          }))}
+        />
+
+        {activeConn && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginTop: 8,
+              fontSize: 12,
+              color: '#64748b',
+            }}
+          >
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {activeConn.host}:{activeConn.port}
+            </span>
+            <Space size={2}>
+              <Tooltip title="复制此连接">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<CopyOutlined />}
+                  onClick={() => void handleCloneConn(activeConn.id)}
+                />
+              </Tooltip>
+              <Tooltip title="编辑连接">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<EditOutlined />}
+                  onClick={() => onEditConnection(activeConn)}
+                />
+              </Tooltip>
+              <Popconfirm
+                title="删除此连接配置？"
+                description="仅删除本地保存的配置，不影响远程数据库。"
+                onConfirm={() => void handleDeleteConn(activeConn.id)}
+              >
+                <Tooltip title="删除连接">
+                  <Button type="text" size="small" danger icon={<DeleteOutlined />} />
+                </Tooltip>
+              </Popconfirm>
+            </Space>
+          </div>
+        )}
+      </div>
+
+      {/* Database Selector */}
+      {activeConn?.type === 'mysql' && (
+        <div className="sidebar-section">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: 8,
+            }}
+          >
+            <Space size={4}>
+              <DatabaseOutlined style={{ color: '#2563eb' }} />
+              <Typography.Text strong style={{ fontSize: 12, color: '#475569' }}>
+                数据库
+              </Typography.Text>
+            </Space>
+            <Space size={2}>
+              <Tooltip title={showSystemDbs ? '隐藏系统库' : '显示系统库'}>
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ fontSize: 11, padding: '0 4px' }}
+                  onClick={() => setShowSystemDbs((v) => !v)}
+                >
+                  {showSystemDbs ? '隐藏系统库' : '系统库'}
+                </Button>
+              </Tooltip>
+              <Tooltip title="新建数据库">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<PlusOutlined />}
+                  onClick={() => {
+                    dbForm.setFieldsValue({
+                      name: '',
+                      charset: 'utf8mb4',
+                      collation: 'utf8mb4_unicode_ci',
+                    });
+                    setCreateDbOpen(true);
+                  }}
+                />
+              </Tooltip>
+              <Tooltip title="刷新库列表">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<ReloadOutlined spin={loadingDatabases} />}
+                  onClick={() => void refreshDatabases()}
+                />
+              </Tooltip>
+            </Space>
+          </div>
+
+          <Select
+            style={{ width: '100%' }}
+            showSearch
+            optionFilterProp="value"
+            loading={loadingDatabases}
+            placeholder="请选择要操作的数据库"
+            value={activeDatabase ?? undefined}
+            onChange={(db) => void selectDatabase(db)}
+            options={visibleDatabases.map((d) => ({
+              value: d.name,
+              label: (
+                <div className="select-option-row">
+                  <span className="select-option-title">{d.name}</span>
+                  <span className="select-option-meta">{d.tableCount ?? 0} 表</span>
+                </div>
+              ),
+            }))}
+          />
+        </div>
+      )}
+
+      {/* Redis Logical DB Selector */}
+      {activeConn?.type === 'redis' && (
+        <div className="sidebar-section">
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: 8,
+            }}
+          >
+            <Space size={4}>
+              <KeyOutlined style={{ color: '#ea580c' }} />
+              <Typography.Text strong style={{ fontSize: 12, color: '#475569' }}>
+                Redis 逻辑库
+              </Typography.Text>
+            </Space>
+            <Tooltip title="刷新逻辑库与 Key 统计">
+              <Button
+                type="text"
+                size="small"
+                icon={<ReloadOutlined spin={loadingRedisDbs} />}
+                onClick={() => {
+                  void refreshRedisDbs();
+                  void refreshRedisKeys();
+                }}
+              />
+            </Tooltip>
+          </div>
+
+          <Select
+            style={{ width: '100%' }}
+            loading={loadingRedisDbs}
+            value={activeRedisDb}
+            onChange={(db) => void selectRedisDb(db)}
+            options={(redisDbs.length > 0
+              ? redisDbs
+              : Array.from({ length: 16 }, (_, db) => ({ db, keys: 0, expires: 0 }))
+            ).map((d) => ({
+              value: d.db,
+              label: (
+                <div className="select-option-row">
+                  <span className="select-option-title">DB {d.db}</span>
+                  <span className="select-option-meta">{d.keys} Keys</span>
+                </div>
+              ),
+            }))}
+          />
+        </div>
+      )}
+
+      {/* Table or Redis Key List */}
+      <div className="sidebar-list">
+        {!activeConn ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="请先新建或选择一个连接"
+            style={{ marginTop: 48 }}
+          />
+        ) : activeConn.type === 'redis' ? (
+          <>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                marginBottom: 8,
+                padding: '0 2px',
+              }}
+            >
+              <Input
+                size="small"
+                allowClear
+                prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
+                placeholder="搜索模式如 user:*"
+                value={redisPattern}
+                onChange={(e) => setRedisPattern(e.target.value)}
+                onPressEnter={() => void refreshRedisKeys()}
+              />
+              <Tooltip title={settings.redisTreeView ? '切换为平铺列表' : '切换为前缀树形分组'}>
+                <Button
+                  size="small"
+                  type={settings.redisTreeView ? 'primary' : 'default'}
+                  ghost={settings.redisTreeView}
+                  icon={settings.redisTreeView ? <ApartmentOutlined /> : <UnorderedListOutlined />}
+                  onClick={() => void updateSettings({ redisTreeView: !settings.redisTreeView })}
+                />
+              </Tooltip>
+              <Tooltip title="重新扫描 Key">
+                <Button
+                  size="small"
+                  icon={<ReloadOutlined spin={loadingRedisKeys} />}
+                  onClick={() => void refreshRedisKeys()}
+                />
+              </Tooltip>
+            </div>
+
+            <Button
+              type="dashed"
+              block
+              size="small"
+              icon={<PlusOutlined />}
+              style={{ marginBottom: 8, borderColor: '#fdba74', color: '#ea580c' }}
+              onClick={triggerCreateRedisKey}
+            >
+              点选新增 Redis Key
+            </Button>
+
+            <Spin spinning={loadingRedisKeys}>
+              {redisKeys.length === 0 ? (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={`DB ${activeRedisDb} 暂无匹配的 Key`}
+                  style={{ marginTop: 24 }}
+                />
+              ) : settings.redisTreeView ? (
+                renderRedisTreeNodes(redisKeyTree)
+              ) : (
+                redisKeys.map((item) => renderRedisLeaf(item))
+              )}
+            </Spin>
+          </>
+        ) : !activeDatabase ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="请选择上方数据库"
+            style={{ marginTop: 48 }}
+          />
+        ) : (
+          <>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                marginBottom: 8,
+                padding: '0 2px',
+              }}
+            >
+              <Input
+                size="small"
+                allowClear
+                prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
+                placeholder="搜索表名或注释..."
+                value={tableSearch}
+                onChange={(e) => setTableSearch(e.target.value)}
+              />
+              <Tooltip title="刷新数据表">
+                <Button
+                  size="small"
+                  icon={<ReloadOutlined spin={loadingTables} />}
+                  onClick={() => void refreshTables()}
+                />
+              </Tooltip>
+            </div>
+
+            <Button
+              type="dashed"
+              block
+              size="small"
+              icon={<PlusOutlined />}
+              style={{ marginBottom: 8, borderColor: '#93c5fd', color: '#2563eb' }}
+              onClick={openCreateTableDesigner}
+            >
+              点选新建数据表
+            </Button>
+
+            <Spin spinning={loadingTables}>
+              {filteredTables.length === 0 ? (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description={tables.length === 0 ? '该库暂无数据表' : '没有匹配的数据表'}
+                  style={{ marginTop: 24 }}
+                />
+              ) : (
+                filteredTables.map((t) => {
+                  const isActive = activeTable === t.name;
+                  return (
+                    <div
+                      key={t.name}
+                      className={`sidebar-item ${isActive ? 'active' : ''}`}
+                      onClick={() => void selectTable(t.name)}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            fontSize: 13,
+                          }}
+                        >
+                          <TableOutlined style={{ fontSize: 12, opacity: 0.75, flexShrink: 0 }} />
+                          <span
+                            style={{
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {t.name}
+                          </span>
+                        </div>
+                        {t.comment && (
+                          <div
+                            style={{
+                              fontSize: 11,
+                              color: '#64748b',
+                              paddingLeft: 18,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {t.comment}
+                          </div>
+                        )}
+                      </div>
+
+                      <Dropdown
+                        trigger={['click']}
+                        menu={{
+                          items: [
+                            {
+                              key: 'alter',
+                              icon: <ToolOutlined />,
+                              label: '设计 / 修改表结构',
+                              onClick: ({ domEvent }) => {
+                                domEvent.stopPropagation();
+                                void openAlterTableDesigner(t.name);
+                              },
+                            },
+                            {
+                              key: 'mock',
+                              icon: <ExperimentOutlined />,
+                              label: '批量造测试数据',
+                              onClick: ({ domEvent }) => {
+                                domEvent.stopPropagation();
+                                void selectTable(t.name, 'mock');
+                              },
+                            },
+                            { type: 'divider' },
+                            {
+                              key: 'truncate',
+                              label: '清空表数据 (TRUNCATE)',
+                              danger: true,
+                              onClick: ({ domEvent }) => {
+                                domEvent.stopPropagation();
+                                handleDropOrTruncate(t, 'TRUNCATE');
+                              },
+                            },
+                            {
+                              key: 'drop',
+                              icon: <DeleteOutlined />,
+                              label: '删除数据表 (DROP)',
+                              danger: true,
+                              onClick: ({ domEvent }) => {
+                                domEvent.stopPropagation();
+                                handleDropOrTruncate(t, 'DROP');
+                              },
+                            },
+                          ],
+                        }}
+                      >
+                        <Button
+                          type="text"
+                          size="small"
+                          icon={<MoreOutlined />}
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                      </Dropdown>
+                    </div>
+                  );
+                })
+              )}
+            </Spin>
+          </>
+        )}
+      </div>
+
+      {/* Create Database Modal */}
+      <Modal
+        open={createDbOpen}
+        title="新建 MySQL 数据库"
+        onCancel={() => setCreateDbOpen(false)}
+        onOk={handleCreateDatabase}
+        confirmLoading={creatingDb}
+        okText="创建数据库"
+      >
+        <Form form={dbForm} layout="vertical">
+          <Form.Item
+            label="数据库名称"
+            name="name"
+            rules={[
+              { required: true, message: '请输入数据库名称' },
+              { pattern: /^[a-zA-Z0-9_]+$/, message: '建议使用字母、数字、下划线' },
+            ]}
+          >
+            <Input placeholder="例如：biz_dev_db" />
+          </Form.Item>
+          <Form.Item label="字符集 (Charset)" name="charset" rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: 'utf8mb4', label: 'utf8mb4（推荐，完整支持 Emoji 与中文）' },
+                { value: 'utf8', label: 'utf8' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item label="排序规则 (Collation)" name="collation" rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: 'utf8mb4_unicode_ci', label: 'utf8mb4_unicode_ci（推荐）' },
+                { value: 'utf8mb4_general_ci', label: 'utf8mb4_general_ci' },
+                { value: 'utf8mb4_0900_ai_ci', label: 'utf8mb4_0900_ai_ci (MySQL 8)' },
+              ]}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
+      <SqlPreviewModal
+        open={Boolean(pendingDangerTable)}
+        title={
+          pendingDangerTable?.action === 'DROP'
+            ? `危险操作：确认删除表 ${pendingDangerTable.table.name}？`
+            : `危险操作：确认清空表 ${pendingDangerTable?.table.name ?? ''} 全部数据？`
+        }
+        sql={pendingDangerTable?.sql ?? ''}
+        env={activeConn?.env}
+        danger
+        confirmKeyword={pendingDangerTable?.table.name}
+        confirmText={pendingDangerTable?.action === 'DROP' ? '确认删除表' : '确认清空表'}
+        loading={executingTableDanger}
+        onCancel={() => setPendingDangerTable(null)}
+        onConfirm={handleConfirmDangerTable}
+      />
+    </aside>
+  );
+};

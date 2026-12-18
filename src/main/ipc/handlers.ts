@@ -1,0 +1,754 @@
+import { app, dialog, ipcMain, shell } from 'electron';
+import fs from 'node:fs';
+import type {
+  AppSettings,
+  BatchMockInsertRequest,
+  ConnectionInput,
+  ExecuteSqlRequest,
+  IpcResponse,
+  QueryRowsRequest,
+  RedisBatchMockRequest,
+  RedisScanKeysRequest,
+  RedisSetKeyRequest,
+} from '@shared/types';
+import { quoteId } from '@shared/sqlBuilder';
+import { adapterRegistry } from '@main/adapters';
+import { connectionStore } from '@main/storage/connectionStore';
+import { historyStore } from '@main/storage/historyStore';
+import { settingsStore } from '@main/storage/settingsStore';
+import { updaterService } from '@main/updater';
+
+function ok<T>(data: T): IpcResponse<T> {
+  return { success: true, data };
+}
+
+function fail<T>(err: unknown): IpcResponse<T> {
+  const message = err instanceof Error ? err.message : String(err);
+  return { success: false, error: message };
+}
+
+function requireProfile(connectionId: string) {
+  const profile = connectionStore.getById(connectionId);
+  if (!profile) {
+    throw new Error('找不到对应的数据库连接配置，请刷新连接列表');
+  }
+  return profile;
+}
+
+export function registerIpcHandlers(): void {
+  ipcMain.handle('adapters:list', async () => {
+    try {
+      return ok(adapterRegistry.listCapabilities());
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('connections:list', async () => {
+    try {
+      return ok(connectionStore.list());
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('connections:save', async (_e, input: ConnectionInput) => {
+    try {
+      const saved = connectionStore.save(input);
+      const adapter = adapterRegistry.get(saved.type);
+      await adapter.disconnect(saved.id);
+      return ok(saved);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('connections:delete', async (_e, id: string) => {
+    try {
+      const existing = connectionStore.getById(id);
+      if (existing) {
+        await adapterRegistry.get(existing.type).disconnect(id);
+      }
+      connectionStore.delete(id);
+      return ok({ id });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('connections:clone', async (_e, id: string) => {
+    try {
+      return ok(connectionStore.clone(id));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('connections:exportJson', async (_e, includePasswords: boolean) => {
+    try {
+      const list = connectionStore.list();
+      const saveRes = await dialog.showSaveDialog({
+        title: '导出 QuickDB 连接配置',
+        defaultPath: `quickdb-connections-${new Date().toISOString().slice(0, 10)}.json`,
+        filters: [{ name: 'JSON 配置文件', extensions: ['json'] }],
+      });
+      if (saveRes.canceled || !saveRes.filePath) {
+        return ok({ canceled: true });
+      }
+      const payload = {
+        app: 'QuickDB',
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        includesPasswords: Boolean(includePasswords),
+        connections: list.map(({ id: _id, createdAt: _c, updatedAt: _u, ...rest }) => ({
+          ...rest,
+          password: includePasswords ? rest.password : '',
+        })),
+      };
+      fs.writeFileSync(saveRes.filePath, JSON.stringify(payload, null, 2), 'utf8');
+      return ok({ canceled: false, filePath: saveRes.filePath, count: list.length });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('connections:importJson', async () => {
+    try {
+      const openRes = await dialog.showOpenDialog({
+        title: '导入 QuickDB 连接配置',
+        filters: [{ name: 'JSON 配置文件', extensions: ['json'] }],
+        properties: ['openFile'],
+      });
+      if (openRes.canceled || openRes.filePaths.length === 0) {
+        return ok({ canceled: true });
+      }
+      const raw = JSON.parse(fs.readFileSync(openRes.filePaths[0], 'utf8'));
+      const items: unknown[] = Array.isArray(raw)
+        ? raw
+        : Array.isArray(raw?.connections)
+          ? raw.connections
+          : [];
+      if (items.length === 0) {
+        throw new Error('文件中未找到有效的连接配置列表');
+      }
+
+      const existingKeys = new Set(
+        connectionStore.list().map((c) => `${c.type}|${c.name}|${c.host}|${c.port}`)
+      );
+      let imported = 0;
+      let skipped = 0;
+      for (const item of items) {
+        if (!item || typeof item !== 'object') {
+          skipped += 1;
+          continue;
+        }
+        const rec = item as Partial<ConnectionInput>;
+        if (!rec.name || !rec.host || !rec.port || (rec.type !== 'mysql' && rec.type !== 'redis')) {
+          skipped += 1;
+          continue;
+        }
+        const sig = `${rec.type}|${rec.name}|${rec.host}|${rec.port}`;
+        if (existingKeys.has(sig)) {
+          skipped += 1;
+          continue;
+        }
+        connectionStore.save({
+          name: rec.name,
+          type: rec.type,
+          env: rec.env ?? 'local',
+          host: rec.host,
+          port: Number(rec.port),
+          username: rec.username ?? '',
+          password: rec.password ?? '',
+          database: rec.database,
+          charset: rec.charset ?? 'utf8mb4',
+          ssl: Boolean(rec.ssl),
+          allowPublicKeyRetrieval: Boolean(rec.allowPublicKeyRetrieval),
+          connectTimeout: rec.connectTimeout ?? 8000,
+          redisDb: rec.redisDb ?? 0,
+        });
+        existingKeys.add(sig);
+        imported += 1;
+      }
+
+      return ok({ canceled: false, imported, skipped });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('settings:get', async () => {
+    try {
+      return ok(settingsStore.get());
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('settings:save', async (_e, patch: Partial<AppSettings>) => {
+    try {
+      return ok(settingsStore.save(patch));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('system:getAppInfo', async () => {
+    try {
+      return ok({
+        version: app.getVersion(),
+        userDataPath: app.getPath('userData'),
+        platform: process.platform,
+        isPackaged: app.isPackaged,
+      });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('system:openDataDir', async () => {
+    try {
+      await shell.openPath(app.getPath('userData'));
+      return ok({ opened: true });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('updater:check', async () => {
+    try {
+      return ok(await updaterService.checkForUpdates());
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('updater:download', async () => {
+    try {
+      await updaterService.downloadUpdate();
+      return ok({ started: true });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('updater:install', async () => {
+    try {
+      updaterService.quitAndInstall();
+      return ok({ installing: true });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('connections:test', async (_e, input: ConnectionInput) => {
+    try {
+      const adapter = adapterRegistry.get(input.type);
+      const res = await adapter.testConnection(input);
+      return ok(res);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('mysql:listDatabases', async (_e, connectionId: string) => {
+    try {
+      const profile = requireProfile(connectionId);
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.listDatabases) throw new Error(`${profile.type} 暂不支持列出数据库`);
+      return ok(await adapter.listDatabases(profile));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle(
+    'mysql:createDatabase',
+    async (
+      _e,
+      payload: { connectionId: string; name: string; charset: string; collation: string }
+    ) => {
+      const started = Date.now();
+      const profile = connectionStore.getById(payload.connectionId);
+      const sql = `CREATE DATABASE ${quoteId(payload.name)} CHARACTER SET ${payload.charset} COLLATE ${payload.collation};`;
+      try {
+        if (!profile) throw new Error('找不到对应的数据库连接配置');
+        const adapter = adapterRegistry.get(profile.type);
+        if (!adapter.createDatabase) throw new Error(`${profile.type} 暂不支持新建数据库`);
+        const res = await adapter.createDatabase(
+          profile,
+          payload.name,
+          payload.charset,
+          payload.collation
+        );
+        const log = historyStore.append({
+          connectionId: profile.id,
+          connectionName: profile.name,
+          env: profile.env,
+          database: payload.name,
+          category: 'CREATE_DATABASE',
+          summary: `新建数据库 ${payload.name}`,
+          sql,
+          rollbackHint: `DROP DATABASE IF EXISTS ${quoteId(payload.name)};`,
+          status: 'success',
+          affectedRows: res.affectedRows,
+          durationMs: res.durationMs,
+        });
+        return ok({ ...res, logId: log.id });
+      } catch (err) {
+        if (profile) {
+          historyStore.append({
+            connectionId: profile.id,
+            connectionName: profile.name,
+            env: profile.env,
+            database: payload.name,
+            category: 'CREATE_DATABASE',
+            summary: `新建数据库 ${payload.name}`,
+            sql,
+            status: 'error',
+            durationMs: Date.now() - started,
+            errorMessage: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle('mysql:listTables', async (_e, connectionId: string, database: string) => {
+    try {
+      const profile = requireProfile(connectionId);
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.listTables) throw new Error(`${profile.type} 暂不支持列出数据表`);
+      return ok(await adapter.listTables(profile, database));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle(
+    'mysql:getTableSchema',
+    async (_e, connectionId: string, database: string, table: string) => {
+      try {
+        const profile = requireProfile(connectionId);
+        const adapter = adapterRegistry.get(profile.type);
+        if (!adapter.getTableSchema) throw new Error(`${profile.type} 暂不支持读取表结构`);
+        return ok(await adapter.getTableSchema(profile, database, table));
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle('mysql:queryRows', async (_e, req: QueryRowsRequest) => {
+    try {
+      const profile = requireProfile(req.connectionId);
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.queryRows) throw new Error(`${profile.type} 暂不支持查询数据`);
+      return ok(await adapter.queryRows(profile, req));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('mysql:executeSql', async (_e, req: ExecuteSqlRequest) => {
+    const started = Date.now();
+    const profile = connectionStore.getById(req.connectionId);
+    try {
+      if (!profile) throw new Error('找不到对应的数据库连接配置');
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.executeSql) throw new Error(`${profile.type} 暂不支持 SQL 执行`);
+      const res = await adapter.executeSql(profile, req.sql, req.database);
+      const log = historyStore.append({
+        connectionId: profile.id,
+        connectionName: profile.name,
+        env: profile.env,
+        database: req.database,
+        table: req.table,
+        category: req.category ?? 'RAW_SQL',
+        summary: req.summary ?? '执行 SQL 语句',
+        sql: req.sql,
+        rollbackHint: req.rollbackHint,
+        status: 'success',
+        affectedRows: res.affectedRows,
+        durationMs: res.durationMs,
+      });
+      return ok({ ...res, logId: log.id });
+    } catch (err) {
+      if (profile) {
+        historyStore.append({
+          connectionId: profile.id,
+          connectionName: profile.name,
+          env: profile.env,
+          database: req.database,
+          table: req.table,
+          category: req.category ?? 'RAW_SQL',
+          summary: req.summary ?? '执行 SQL 语句',
+          sql: req.sql,
+          rollbackHint: req.rollbackHint,
+          status: 'error',
+          durationMs: Date.now() - started,
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('mysql:batchMockInsert', async (_e, req: BatchMockInsertRequest) => {
+    const started = Date.now();
+    const profile = connectionStore.getById(req.connectionId);
+    try {
+      if (!profile) throw new Error('找不到对应的数据库连接配置');
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.batchMockInsert) throw new Error(`${profile.type} 暂不支持批量造测试数据`);
+      const res = await adapter.batchMockInsert(profile, req);
+      historyStore.append({
+        connectionId: profile.id,
+        connectionName: profile.name,
+        env: profile.env,
+        database: req.database,
+        table: req.table,
+        category: 'BATCH_MOCK_INSERT',
+        summary: `批量造数 ${res.insertedRows} 条（分 ${res.chunkCount} 批事务写入）`,
+        sql: `${res.sampleSql}\n-- 共批量事务写入 ${res.insertedRows} 条测试数据`,
+        rollbackHint: `-- 可根据自增主键区间或时间戳清理刚生成的 ${res.insertedRows} 条测试数据`,
+        status: 'success',
+        affectedRows: res.insertedRows,
+        durationMs: res.durationMs,
+      });
+      return ok(res);
+    } catch (err) {
+      if (profile) {
+        historyStore.append({
+          connectionId: profile.id,
+          connectionName: profile.name,
+          env: profile.env,
+          database: req.database,
+          table: req.table,
+          category: 'BATCH_MOCK_INSERT',
+          summary: `批量造数 ${req.rowCount} 条失败（已事务回滚）`,
+          sql: `-- Table: ${req.database}.${req.table}, RowCount: ${req.rowCount}`,
+          status: 'error',
+          durationMs: Date.now() - started,
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('redis:listDbs', async (_e, connectionId: string) => {
+    try {
+      const profile = requireProfile(connectionId);
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.listRedisDbs) throw new Error(`${profile.type} 不支持 Redis 逻辑库查询`);
+      return ok(await adapter.listRedisDbs(profile));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('redis:scanKeys', async (_e, req: RedisScanKeysRequest) => {
+    try {
+      const profile = requireProfile(req.connectionId);
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.scanRedisKeys) throw new Error(`${profile.type} 不支持 Redis Key 扫描`);
+      return ok(await adapter.scanRedisKeys(profile, req));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('redis:getKeyDetail', async (_e, connectionId: string, db: number, key: string) => {
+    try {
+      const profile = requireProfile(connectionId);
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.getRedisKeyDetail) throw new Error(`${profile.type} 不支持读取 Key 详情`);
+      return ok(await adapter.getRedisKeyDetail(profile, db, key));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('redis:setKey', async (_e, req: RedisSetKeyRequest) => {
+    const started = Date.now();
+    const profile = connectionStore.getById(req.connectionId);
+    try {
+      if (!profile) throw new Error('找不到对应的连接配置');
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.setRedisKey) throw new Error(`${profile.type} 不支持写入 Key`);
+      const res = await adapter.setRedisKey(profile, req);
+      historyStore.append({
+        connectionId: profile.id,
+        connectionName: profile.name,
+        env: profile.env,
+        database: `DB ${req.db}`,
+        table: req.key,
+        category: 'REDIS_SET',
+        summary: `${req.overwrite ? '更新' : '写入'} Redis ${req.type.toUpperCase()} Key: ${req.key}`,
+        sql: res.command,
+        rollbackHint: `SELECT ${req.db}\nDEL ${req.key}`,
+        status: 'success',
+        affectedRows: 1,
+        durationMs: res.durationMs,
+      });
+      return ok(res);
+    } catch (err) {
+      if (profile) {
+        historyStore.append({
+          connectionId: profile.id,
+          connectionName: profile.name,
+          env: profile.env,
+          database: `DB ${req.db}`,
+          table: req.key,
+          category: 'REDIS_SET',
+          summary: `写入 Redis Key ${req.key} 失败`,
+          sql: `SELECT ${req.db} -- ${req.type} ${req.key}`,
+          status: 'error',
+          durationMs: Date.now() - started,
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle(
+    'redis:updateTtl',
+    async (_e, payload: { connectionId: string; db: number; key: string; ttl: number }) => {
+      const started = Date.now();
+      const profile = connectionStore.getById(payload.connectionId);
+      try {
+        if (!profile) throw new Error('找不到对应的连接配置');
+        const adapter = adapterRegistry.get(profile.type);
+        if (!adapter.updateRedisTtl) throw new Error(`${profile.type} 不支持修改 TTL`);
+        const res = await adapter.updateRedisTtl(profile, payload.db, payload.key, payload.ttl);
+        historyStore.append({
+          connectionId: profile.id,
+          connectionName: profile.name,
+          env: profile.env,
+          database: `DB ${payload.db}`,
+          table: payload.key,
+          category: 'REDIS_TTL',
+          summary:
+            payload.ttl < 0
+              ? `设置 Key ${payload.key} 为永不过期`
+              : `设置 Key ${payload.key} 过期时间 ${payload.ttl}s`,
+          sql: res.command,
+          status: 'success',
+          affectedRows: 1,
+          durationMs: res.durationMs,
+        });
+        return ok(res);
+      } catch (err) {
+        if (profile) {
+          historyStore.append({
+            connectionId: profile.id,
+            connectionName: profile.name,
+            env: profile.env,
+            database: `DB ${payload.db}`,
+            table: payload.key,
+            category: 'REDIS_TTL',
+            summary: `修改 Key ${payload.key} TTL 失败`,
+            sql: `EXPIRE ${payload.key} ${payload.ttl}`,
+            status: 'error',
+            durationMs: Date.now() - started,
+            errorMessage: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'redis:renameKey',
+    async (_e, payload: { connectionId: string; db: number; oldKey: string; newKey: string }) => {
+      const profile = connectionStore.getById(payload.connectionId);
+      try {
+        if (!profile) throw new Error('找不到对应的连接配置');
+        const adapter = adapterRegistry.get(profile.type);
+        if (!adapter.renameRedisKey) throw new Error(`${profile.type} 不支持重命名 Key`);
+        const res = await adapter.renameRedisKey(
+          profile,
+          payload.db,
+          payload.oldKey,
+          payload.newKey
+        );
+        historyStore.append({
+          connectionId: profile.id,
+          connectionName: profile.name,
+          env: profile.env,
+          database: `DB ${payload.db}`,
+          table: payload.newKey,
+          category: 'REDIS_RENAME',
+          summary: `重命名 Key: ${payload.oldKey} → ${payload.newKey}`,
+          sql: res.command,
+          rollbackHint: `SELECT ${payload.db}\nRENAME ${payload.newKey} ${payload.oldKey}`,
+          status: 'success',
+          affectedRows: 1,
+          durationMs: res.durationMs,
+        });
+        return ok(res);
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'redis:deleteKeys',
+    async (_e, payload: { connectionId: string; db: number; keys: string[] }) => {
+      const profile = connectionStore.getById(payload.connectionId);
+      try {
+        if (!profile) throw new Error('找不到对应的连接配置');
+        const adapter = adapterRegistry.get(profile.type);
+        if (!adapter.deleteRedisKeys) throw new Error(`${profile.type} 不支持删除 Key`);
+        const res = await adapter.deleteRedisKeys(profile, payload.db, payload.keys);
+        historyStore.append({
+          connectionId: profile.id,
+          connectionName: profile.name,
+          env: profile.env,
+          database: `DB ${payload.db}`,
+          table: payload.keys.length === 1 ? payload.keys[0] : `${payload.keys.length} 个 Key`,
+          category: 'REDIS_DELETE',
+          summary: `删除 ${res.deleted} 个 Redis Key`,
+          sql: res.command,
+          status: 'success',
+          affectedRows: res.deleted,
+          durationMs: res.durationMs,
+        });
+        return ok(res);
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle('redis:flushDb', async (_e, payload: { connectionId: string; db: number }) => {
+    const profile = connectionStore.getById(payload.connectionId);
+    try {
+      if (!profile) throw new Error('找不到对应的连接配置');
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.flushRedisDb) throw new Error(`${profile.type} 不支持清空 DB`);
+      const res = await adapter.flushRedisDb(profile, payload.db);
+      historyStore.append({
+        connectionId: profile.id,
+        connectionName: profile.name,
+        env: profile.env,
+        database: `DB ${payload.db}`,
+        category: 'REDIS_FLUSHDB',
+        summary: `清空 Redis DB ${payload.db}`,
+        sql: `SELECT ${payload.db}\nFLUSHDB`,
+        status: 'success',
+        durationMs: res.durationMs,
+      });
+      return ok(res);
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('redis:batchMockKeys', async (_e, req: RedisBatchMockRequest) => {
+    const started = Date.now();
+    const profile = connectionStore.getById(req.connectionId);
+    try {
+      if (!profile) throw new Error('找不到对应的连接配置');
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.batchMockRedisKeys) throw new Error(`${profile.type} 不支持批量造测试 Key`);
+      const res = await adapter.batchMockRedisKeys(profile, req);
+      historyStore.append({
+        connectionId: profile.id,
+        connectionName: profile.name,
+        env: profile.env,
+        database: `DB ${req.db}`,
+        table: `${req.keyPrefix}*`,
+        category: 'REDIS_BATCH_MOCK',
+        summary: `批量造 Redis ${req.type.toUpperCase()} Key ${res.createdKeys} 个`,
+        sql: `${res.sampleCommand}\n# 共通过 Pipeline 写入 ${res.createdKeys} 个测试 Key`,
+        rollbackHint: `# 可在 Key 浏览页按前缀 "${req.keyPrefix}*" 筛选并批量删除`,
+        status: 'success',
+        affectedRows: res.createdKeys,
+        durationMs: res.durationMs,
+      });
+      return ok(res);
+    } catch (err) {
+      if (profile) {
+        historyStore.append({
+          connectionId: profile.id,
+          connectionName: profile.name,
+          env: profile.env,
+          database: `DB ${req.db}`,
+          table: `${req.keyPrefix}*`,
+          category: 'REDIS_BATCH_MOCK',
+          summary: `批量造 Redis 测试 Key 失败`,
+          sql: `# Prefix: ${req.keyPrefix}, Count: ${req.count}`,
+          status: 'error',
+          durationMs: Date.now() - started,
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle(
+    'redis:executeCommand',
+    async (_e, payload: { connectionId: string; db: number; commandLine: string }) => {
+      const started = Date.now();
+      const profile = connectionStore.getById(payload.connectionId);
+      try {
+        if (!profile) throw new Error('找不到对应的连接配置');
+        const adapter = adapterRegistry.get(profile.type);
+        if (!adapter.executeRedisCommand) throw new Error(`${profile.type} 不支持执行命令`);
+        const res = await adapter.executeRedisCommand(profile, payload.db, payload.commandLine);
+        historyStore.append({
+          connectionId: profile.id,
+          connectionName: profile.name,
+          env: profile.env,
+          database: `DB ${payload.db}`,
+          category: 'REDIS_CMD',
+          summary: `Redis 命令执行 (${payload.commandLine.slice(0, 48)})`,
+          sql: `SELECT ${payload.db}\n${payload.commandLine}`,
+          status: 'success',
+          durationMs: res.durationMs,
+        });
+        return ok(res);
+      } catch (err) {
+        if (profile) {
+          historyStore.append({
+            connectionId: profile.id,
+            connectionName: profile.name,
+            env: profile.env,
+            database: `DB ${payload.db}`,
+            category: 'REDIS_CMD',
+            summary: `Redis 命令执行失败`,
+            sql: `SELECT ${payload.db}\n${payload.commandLine}`,
+            status: 'error',
+            durationMs: Date.now() - started,
+            errorMessage: err instanceof Error ? err.message : String(err),
+          });
+        }
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle('history:list', async (_e, limit?: number) => {
+    try {
+      return ok(historyStore.list(limit));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('history:clear', async () => {
+    try {
+      historyStore.clear();
+      return ok({ cleared: true });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+}

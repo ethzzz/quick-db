@@ -1,0 +1,158 @@
+name: Backfill Historical Releases
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/backfill-releases.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backfill-packaged:
+    name: Build & Publish ${{ matrix.tag }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: v1.3.0
+            version: 1.3.0
+            ref: f25789df05fdd92076c63921cf510516093c961b
+            pnpm_version: '12'
+            prev_tag: v1.2.0
+            extra_builder_args: ''
+          - tag: v1.2.0
+            version: 1.2.0
+            ref: d698a3fb8421db0f350b9d8815a8ae4874d28402
+            pnpm_version: '10'
+            prev_tag: none
+            extra_builder_args: '--config.publish.provider=github --config.publish.owner=ethzzz --config.publish.repo=quick-db --config.publish.releaseType=release'
+    steps:
+      - name: Checkout ${{ matrix.tag }} source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0
+
+      - name: Checkout release metadata from main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: .release-meta
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/generate-release-notes.mjs
+            CHANGELOG.md
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ matrix.pnpm_version }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Windows Installers
+        shell: bash
+        run: |
+          pnpm run build
+          pnpm exec electron-builder --win --x64 --publish never --config.win.signAndEditExecutable=true --config.npmRebuild=false ${{ matrix.extra_builder_args }}
+
+      - name: Generate Release Notes & SHA-256 Checksums
+        shell: bash
+        run: |
+          node .release-meta/scripts/generate-release-notes.mjs \
+            --tag "${{ matrix.tag }}" \
+            --version "${{ matrix.version }}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --prev-tag "${{ matrix.prev_tag }}" \
+            --changelog .release-meta/CHANGELOG.md \
+            --assets-dir release \
+            --out release/RELEASE_NOTES.md \
+            --sha256-out release/SHA256SUMS.txt
+
+      - name: Publish GitHub Release ${{ matrix.tag }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ matrix.tag }}
+          target_commitish: ${{ matrix.ref }}
+          name: QuickDB ${{ matrix.tag }}
+          body_path: release/RELEASE_NOTES.md
+          draft: false
+          prerelease: false
+          make_latest: 'false'
+          fail_on_unmatched_files: true
+          files: |
+            release/QuickDB-Setup-${{ matrix.version }}-x64.exe
+            release/QuickDB-Setup-${{ matrix.version }}-x64.exe.blockmap
+            release/QuickDB-Portable-${{ matrix.version }}-x64.exe
+            release/latest.yml
+            release/SHA256SUMS.txt
+
+  backfill-archives:
+    name: Publish Archive Notes (v1.1.0 & v1.0.0)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Generate archive release notes
+        shell: bash
+        run: |
+          node scripts/generate-release-notes.mjs \
+            --tag v1.1.0 \
+            --version 1.1.0 \
+            --repo "${GITHUB_REPOSITORY}" \
+            --prev-tag none \
+            --no-downloads \
+            --archive-note "历史归档版本：本仓库 Git 提交记录自 v1.2.0 起维护，此页面用于保留 v1.1.0 的完整更新说明（推荐下载最新正式版 v1.4.0；如需 v1.1.0 安装包，维护者可在编辑页面补充上传本地构建产物）。" \
+            --out /tmp/RELEASE_NOTES-v1.1.0.md
+
+          node scripts/generate-release-notes.mjs \
+            --tag v1.0.0 \
+            --version 1.0.0 \
+            --repo "${GITHUB_REPOSITORY}" \
+            --prev-tag none \
+            --no-downloads \
+            --archive-note "历史归档版本：本仓库 Git 提交记录自 v1.2.0 起维护，此页面用于保留首个版本 v1.0.0 的完整更新说明（推荐下载最新正式版 v1.4.0）。" \
+            --out /tmp/RELEASE_NOTES-v1.0.0.md
+
+      - name: Publish GitHub Release v1.1.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.1.0
+          target_commitish: d698a3fb8421db0f350b9d8815a8ae4874d28402
+          name: QuickDB v1.1.0
+          body_path: /tmp/RELEASE_NOTES-v1.1.0.md
+          draft: false
+          prerelease: false
+          make_latest: 'false'
+
+      - name: Publish GitHub Release v1.0.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          target_commitish: d698a3fb8421db0f350b9d8815a8ae4874d28402
+          name: QuickDB v1.0.0
+          body_path: /tmp/RELEASE_NOTES-v1.0.0.md
+          draft: false
+          prerelease: false
+          make_latest: 'false'

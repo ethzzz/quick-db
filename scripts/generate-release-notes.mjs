@@ -64,17 +64,24 @@ export function parseArgs(argv) {
     tag: '',
     version: '',
     repo: '',
+    prevTag: '',
+    archiveNote: '',
     changelog: path.join(ROOT_DIR, 'CHANGELOG.md'),
     assetsDir: path.join(ROOT_DIR, 'release'),
     out: '',
     sha256Out: '',
     collapseAll: false,
+    noDownloads: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
     if (token === '--collapse-all') {
       args.collapseAll = true;
+      continue;
+    }
+    if (token === '--no-downloads') {
+      args.noDownloads = true;
       continue;
     }
     const next = argv[i + 1];
@@ -87,6 +94,12 @@ export function parseArgs(argv) {
       i += 1;
     } else if (token === '--repo') {
       args.repo = next;
+      i += 1;
+    } else if (token === '--prev-tag') {
+      args.prevTag = next;
+      i += 1;
+    } else if (token === '--archive-note') {
+      args.archiveNote = next;
       i += 1;
     } else if (token === '--changelog') {
       args.changelog = path.resolve(next);
@@ -324,8 +337,10 @@ export function buildReleaseNotes({
   repo,
   parsedChangelog,
   prevTag = '',
+  archiveNote = '',
   artifacts = [],
   collapseAll = false,
+  noDownloads = false,
   now = new Date(),
 }) {
   const baseDownloadUrl = `https://github.com/${repo}/releases/download/${tag}`;
@@ -339,6 +354,12 @@ export function buildReleaseNotes({
   const lines = [];
   lines.push(`## ${tag}`);
   lines.push('');
+
+  if (archiveNote) {
+    lines.push('> [!NOTE]');
+    lines.push(`> ${archiveNote}`);
+    lines.push('');
+  }
 
   if (parsedChangelog.introLines.length > 0) {
     lines.push(...parsedChangelog.introLines);
@@ -362,35 +383,37 @@ export function buildReleaseNotes({
     lines.push('');
   }
 
-  lines.push('## 下载地址');
-  lines.push('');
-  lines.push('### 🖥️ Windows (Windows 10 / 11)');
-  lines.push('');
-  lines.push('#### 安装版（推荐，支持应用内自动更新）');
-  const setupSizeSuffix = setupInfo ? ` (${setupInfo.sizeLabel})` : '';
-  lines.push(`- [64位 安装包 (x64-setup)](${baseDownloadUrl}/${setupFile})${setupSizeSuffix}`);
-  lines.push('');
-  lines.push('#### 便携版（绿色免安装，双击即用）');
-  const portableSizeSuffix = portableInfo ? ` (${portableInfo.sizeLabel})` : '';
-  lines.push(`- [64位 便携版 (x64-portable)](${baseDownloadUrl}/${portableFile})${portableSizeSuffix}`);
-  lines.push('');
-  lines.push(
-    '> **💡 Windows SmartScreen 提示**：开源免费版本暂未购买商业代码签名证书，首次运行如弹出「Windows 已保护你的电脑」，点击 **「更多信息」→「仍要运行」** 即可。',
-  );
-  lines.push('');
+  if (!noDownloads) {
+    lines.push('## 下载地址');
+    lines.push('');
+    lines.push('### 🖥️ Windows (Windows 10 / 11)');
+    lines.push('');
+    lines.push('#### 安装版（推荐，支持应用内自动更新）');
+    const setupSizeSuffix = setupInfo ? ` (${setupInfo.sizeLabel})` : '';
+    lines.push(`- [64位 安装包 (x64-setup)](${baseDownloadUrl}/${setupFile})${setupSizeSuffix}`);
+    lines.push('');
+    lines.push('#### 便携版（绿色免安装，双击即用）');
+    const portableSizeSuffix = portableInfo ? ` (${portableInfo.sizeLabel})` : '';
+    lines.push(`- [64位 便携版 (x64-portable)](${baseDownloadUrl}/${portableFile})${portableSizeSuffix}`);
+    lines.push('');
+    lines.push(
+      '> **💡 Windows SmartScreen 提示**：开源免费版本暂未购买商业代码签名证书，首次运行如弹出「Windows 已保护你的电脑」，点击 **「更多信息」→「仍要运行」** 即可。',
+    );
+    lines.push('');
 
-  if (artifacts.length > 0) {
-    lines.push('<details>');
-    lines.push('<summary><strong> 🔐 SHA-256 文件校验 </strong></summary>');
-    lines.push('');
-    lines.push('| 文件名 | 大小 | SHA-256 |');
-    lines.push('| --- | --- | --- |');
-    for (const art of artifacts) {
-      lines.push(`| \`${art.fileName}\` | ${art.sizeLabel} | \`${art.sha256}\` |`);
+    if (artifacts.length > 0) {
+      lines.push('<details>');
+      lines.push('<summary><strong> 🔐 SHA-256 文件校验 </strong></summary>');
+      lines.push('');
+      lines.push('| 文件名 | 大小 | SHA-256 |');
+      lines.push('| --- | --- | --- |');
+      for (const art of artifacts) {
+        lines.push(`| \`${art.fileName}\` | ${art.sizeLabel} | \`${art.sha256}\` |`);
+      }
+      lines.push('');
+      lines.push('</details>');
+      lines.push('');
     }
-    lines.push('');
-    lines.push('</details>');
-    lines.push('');
   }
 
   lines.push('### 📖 常见问题与链接');
@@ -425,7 +448,9 @@ function main() {
     ? fs.readFileSync(args.changelog, 'utf8')
     : '';
   const parsed = parseChangelogForVersion(changelogText, version);
-  const prevTag = findPreviousTag(tag, ROOT_DIR);
+  const prevTag = args.prevTag === 'none'
+    ? ''
+    : (args.prevTag || findPreviousTag(tag, ROOT_DIR));
 
   if (!parsed.found || parsed.categories.length === 0) {
     const fallback = fallbackCategoriesFromGit(prevTag, tag, ROOT_DIR);
@@ -434,7 +459,7 @@ function main() {
     }
   }
 
-  const candidateFiles = [
+  const candidateFiles = args.noDownloads ? [] : [
     `QuickDB-Setup-${version}-x64.exe`,
     `QuickDB-Portable-${version}-x64.exe`,
   ];
@@ -454,8 +479,10 @@ function main() {
     repo,
     parsedChangelog: parsed,
     prevTag,
+    archiveNote: args.archiveNote,
     artifacts,
     collapseAll: args.collapseAll,
+    noDownloads: args.noDownloads,
   });
 
   if (args.out) {

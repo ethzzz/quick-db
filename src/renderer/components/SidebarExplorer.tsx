@@ -5,6 +5,7 @@ import {
   Empty,
   Form,
   Input,
+  InputNumber,
   Modal,
   Popconfirm,
   Select,
@@ -17,6 +18,7 @@ import {
 } from 'antd';
 import {
   ApartmentOutlined,
+  ClockCircleOutlined,
   CopyOutlined,
   DatabaseOutlined,
   DeleteOutlined,
@@ -116,6 +118,25 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
     sql: string;
   } | null>(null);
   const [executingTableDanger, setExecutingTableDanger] = useState(false);
+  const [cloneTableTarget, setCloneTableTarget] = useState<{
+    table: TableSummary;
+    withData: boolean;
+  } | null>(null);
+  const [cloneNewName, setCloneNewName] = useState('');
+  const [cloningTable, setCloningTable] = useState(false);
+
+  // Redis prefix batch ops
+  const [prefixTtlModal, setPrefixTtlModal] = useState<{ prefix: string; count: number } | null>(
+    null
+  );
+  const [prefixTtlVal, setPrefixTtlVal] = useState(3600);
+  const [prefixTtlSubmitting, setPrefixTtlSubmitting] = useState(false);
+  const [pendingPrefixDelete, setPendingPrefixDelete] = useState<{
+    prefix: string;
+    count: number;
+  } | null>(null);
+  const [prefixDeleting, setPrefixDeleting] = useState(false);
+
   const [dbForm] = Form.useForm();
 
   const redisKeyTree = useMemo(
@@ -234,6 +255,96 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
     }
   };
 
+  const handleConfirmCloneTable = async () => {
+    if (!cloneTableTarget || !activeConnectionId || !activeDatabase) return;
+    const targetName = cloneNewName.trim();
+    if (!targetName) {
+      message.warning('请输入新表名');
+      return;
+    }
+    const srcFull = qualifyTable(activeDatabase, cloneTableTarget.table.name);
+    const dstFull = qualifyTable(activeDatabase, targetName);
+    const sql = cloneTableTarget.withData
+      ? `CREATE TABLE ${dstFull} LIKE ${srcFull};\nINSERT INTO ${dstFull} SELECT * FROM ${srcFull};`
+      : `CREATE TABLE ${dstFull} LIKE ${srcFull};`;
+
+    setCloningTable(true);
+    try {
+      await unwrap(
+        getApi().mysql.executeSql({
+          connectionId: activeConnectionId,
+          database: activeDatabase,
+          table: targetName,
+          sql,
+          category: 'CLONE_TABLE',
+          summary: cloneTableTarget.withData
+            ? `复制表结构+数据：${cloneTableTarget.table.name} → ${targetName}`
+            : `复制表结构：${cloneTableTarget.table.name} → ${targetName}`,
+          rollbackHint: `DROP TABLE IF EXISTS ${dstFull};`,
+        })
+      );
+      message.success(`已复制生成新表 ${targetName}`);
+      setCloneTableTarget(null);
+      await refreshTables();
+      await selectTable(targetName);
+      await refreshHistory();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '复制表失败');
+    } finally {
+      setCloningTable(false);
+    }
+  };
+
+  const handleConfirmPrefixDelete = async () => {
+    if (!pendingPrefixDelete || !activeConnectionId) return;
+    setPrefixDeleting(true);
+    try {
+      const res = await unwrap(
+        getApi().redis.deleteByPrefix({
+          connectionId: activeConnectionId,
+          db: activeRedisDb,
+          prefix: pendingPrefixDelete.prefix,
+        })
+      );
+      message.success(`已按前缀 "${pendingPrefixDelete.prefix}*" 删除 ${res.deleted} 个 Key`);
+      setPendingPrefixDelete(null);
+      await refreshRedisDbs();
+      await refreshRedisKeys();
+      await refreshHistory();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '按前缀批量删除失败');
+    } finally {
+      setPrefixDeleting(false);
+    }
+  };
+
+  const handleConfirmPrefixTtl = async () => {
+    if (!prefixTtlModal || !activeConnectionId) return;
+    setPrefixTtlSubmitting(true);
+    try {
+      const res = await unwrap(
+        getApi().redis.expireByPrefix({
+          connectionId: activeConnectionId,
+          db: activeRedisDb,
+          prefix: prefixTtlModal.prefix,
+          ttl: prefixTtlVal,
+        })
+      );
+      message.success(
+        prefixTtlVal < 0
+          ? `已将 ${res.updated} 个 Key 设为永不过期`
+          : `已为 ${res.updated} 个 Key 设置 TTL = ${prefixTtlVal}s`
+      );
+      setPrefixTtlModal(null);
+      await refreshRedisKeys();
+      await refreshHistory();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '按前缀设置 TTL 失败');
+    } finally {
+      setPrefixTtlSubmitting(false);
+    }
+  };
+
   const renderRedisLeaf = (item: RedisKeySummary, displayLabel?: string, depth = 0) => {
     const isActive = activeRedisKey === item.key;
     const meta = REDIS_TYPE_SHORT[item.type] ?? REDIS_TYPE_SHORT.other;
@@ -286,6 +397,8 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
         return renderRedisLeaf(node.item, node.label, depth);
       }
       const isOpen = Boolean(expandedFolders[node.id]);
+      const sep = settings.redisKeySeparator || ':';
+      const rawPrefix = `${node.id.replace(/^folder:/, '')}${sep}`;
       return (
         <div key={node.id}>
           <div
@@ -293,11 +406,11 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
             style={{ paddingLeft: 8 + depth * 14 }}
             onClick={() => toggleFolder(node.id)}
           >
-            <Space size={6} style={{ minWidth: 0 }}>
+            <Space size={6} style={{ minWidth: 0, flex: 1 }}>
               {isOpen ? (
-                <FolderOpenOutlined style={{ color: '#f59e0b' }} />
+                <FolderOpenOutlined style={{ color: '#f59e0b', flexShrink: 0 }} />
               ) : (
-                <FolderOutlined style={{ color: '#f59e0b' }} />
+                <FolderOutlined style={{ color: '#f59e0b', flexShrink: 0 }} />
               )}
               <span
                 style={{
@@ -310,7 +423,44 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
                 {node.label}
               </span>
             </Space>
-            <Tag style={{ margin: 0, fontSize: 10, lineHeight: '16px' }}>{node.keyCount}</Tag>
+            <Space size={2} style={{ flexShrink: 0 }}>
+              <Tag style={{ margin: 0, fontSize: 10, lineHeight: '16px' }}>{node.keyCount}</Tag>
+              <Dropdown
+                trigger={['click']}
+                menu={{
+                  items: [
+                    {
+                      key: 'ttl',
+                      icon: <ClockCircleOutlined />,
+                      label: `批量设置 "${rawPrefix}*" 过期时间`,
+                      onClick: ({ domEvent }) => {
+                        domEvent.stopPropagation();
+                        setPrefixTtlVal(3600);
+                        setPrefixTtlModal({ prefix: rawPrefix, count: node.keyCount });
+                      },
+                    },
+                    {
+                      key: 'del',
+                      icon: <DeleteOutlined />,
+                      danger: true,
+                      label: `批量删除 "${rawPrefix}*" 下全部 Key`,
+                      onClick: ({ domEvent }) => {
+                        domEvent.stopPropagation();
+                        setPendingPrefixDelete({ prefix: rawPrefix, count: node.keyCount });
+                      },
+                    },
+                  ],
+                }}
+              >
+                <Button
+                  type="text"
+                  size="small"
+                  style={{ padding: '0 2px', height: 20 }}
+                  icon={<MoreOutlined />}
+                  onClick={(e) => e.stopPropagation()}
+                />
+              </Dropdown>
+            </Space>
           </div>
           {isOpen && renderRedisTreeNodes(node.children, depth + 1)}
         </div>
@@ -724,6 +874,26 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
                                 void selectTable(t.name, 'mock');
                               },
                             },
+                            {
+                              key: 'clone-struct',
+                              icon: <CopyOutlined />,
+                              label: '复制表结构 (LIKE)',
+                              onClick: ({ domEvent }) => {
+                                domEvent.stopPropagation();
+                                setCloneNewName(`${t.name}_copy`);
+                                setCloneTableTarget({ table: t, withData: false });
+                              },
+                            },
+                            {
+                              key: 'clone-all',
+                              icon: <CopyOutlined />,
+                              label: '复制表结构 + 全部数据',
+                              onClick: ({ domEvent }) => {
+                                domEvent.stopPropagation();
+                                setCloneNewName(`${t.name}_bak`);
+                                setCloneTableTarget({ table: t, withData: true });
+                              },
+                            },
                             { type: 'divider' },
                             {
                               key: 'truncate',
@@ -817,6 +987,91 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
         loading={executingTableDanger}
         onCancel={() => setPendingDangerTable(null)}
         onConfirm={handleConfirmDangerTable}
+      />
+
+      {/* Clone Table Modal */}
+      <Modal
+        open={Boolean(cloneTableTarget)}
+        title={
+          cloneTableTarget?.withData
+            ? `复制表结构与数据：${cloneTableTarget.table.name}`
+            : `复制表结构 (LIKE)：${cloneTableTarget?.table.name ?? ''}`
+        }
+        confirmLoading={cloningTable}
+        onCancel={() => setCloneTableTarget(null)}
+        onOk={() => void handleConfirmCloneTable()}
+        okText="确认复制建表"
+      >
+        <Space direction="vertical" style={{ width: '100%' }} size={10}>
+          <Typography.Text type="secondary">新表名称：</Typography.Text>
+          <Input
+            value={cloneNewName}
+            onChange={(e) => setCloneNewName(e.target.value)}
+            placeholder="输入新表名"
+            onPressEnter={() => void handleConfirmCloneTable()}
+          />
+          {cloneTableTarget && activeDatabase && cloneNewName.trim() && (
+            <pre className="sql-code-box sql-code-box-compact">
+              {cloneTableTarget.withData
+                ? `CREATE TABLE ${qualifyTable(activeDatabase, cloneNewName.trim())} LIKE ${qualifyTable(activeDatabase, cloneTableTarget.table.name)};\nINSERT INTO ${qualifyTable(activeDatabase, cloneNewName.trim())} SELECT * FROM ${qualifyTable(activeDatabase, cloneTableTarget.table.name)};`
+                : `CREATE TABLE ${qualifyTable(activeDatabase, cloneNewName.trim())} LIKE ${qualifyTable(activeDatabase, cloneTableTarget.table.name)};`}
+            </pre>
+          )}
+        </Space>
+      </Modal>
+
+      {/* Redis Prefix Batch TTL Modal */}
+      <Modal
+        open={Boolean(prefixTtlModal)}
+        title={`按前缀批量设置 TTL：${prefixTtlModal?.prefix ?? ''}*`}
+        confirmLoading={prefixTtlSubmitting}
+        onCancel={() => setPrefixTtlModal(null)}
+        onOk={() => void handleConfirmPrefixTtl()}
+        okText="确认批量设置"
+      >
+        <Space direction="vertical" style={{ width: '100%' }} size={12}>
+          <Typography.Text type="secondary">
+            将通过 SCAN 匹配 DB {activeRedisDb} 下所有以 <Typography.Text code>{prefixTtlModal?.prefix}</Typography.Text> 开头的 Key（最多 10,000 个）并批量更新 TTL：
+          </Typography.Text>
+          <Space wrap>
+            <InputNumber
+              min={-1}
+              style={{ width: 130 }}
+              value={prefixTtlVal}
+              onChange={(v) => setPrefixTtlVal(v ?? -1)}
+              addonAfter="秒"
+            />
+            {[
+              { label: '永不过期', v: -1 },
+              { label: '5 分钟', v: 300 },
+              { label: '1 小时', v: 3600 },
+              { label: '1 天', v: 86400 },
+            ].map((p) => (
+              <Button
+                key={p.v}
+                size="small"
+                type={prefixTtlVal === p.v ? 'primary' : 'default'}
+                onClick={() => setPrefixTtlVal(p.v)}
+              >
+                {p.label}
+              </Button>
+            ))}
+          </Space>
+        </Space>
+      </Modal>
+
+      {/* Redis Prefix Batch Delete Confirm Modal */}
+      <SqlPreviewModal
+        open={Boolean(pendingPrefixDelete)}
+        title={`危险操作：批量删除前缀 "${pendingPrefixDelete?.prefix ?? ''}*" 下全部 Key`}
+        sql={`SELECT ${activeRedisDb}\n# SCAN MATCH "${pendingPrefixDelete?.prefix ?? ''}*" -> DEL (预计影响约 ${pendingPrefixDelete?.count ?? 0}+ 个 Key)`}
+        env={activeConn?.env}
+        danger
+        confirmKeyword={pendingPrefixDelete?.prefix.replace(/:$/, '') || 'DELETE'}
+        confirmText="确认按前缀批量删除"
+        loading={prefixDeleting}
+        onCancel={() => setPendingPrefixDelete(null)}
+        onConfirm={handleConfirmPrefixDelete}
       />
     </aside>
   );

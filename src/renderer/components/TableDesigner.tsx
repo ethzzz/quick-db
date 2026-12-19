@@ -7,6 +7,7 @@ import {
   Divider,
   Empty,
   Input,
+  Modal,
   Row,
   Select,
   Space,
@@ -21,9 +22,12 @@ import {
   ArrowDownOutlined,
   ArrowUpOutlined,
   CheckOutlined,
+  CodeOutlined,
   DeleteOutlined,
+  FileAddOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SearchOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import type {
@@ -38,10 +42,12 @@ import {
   MYSQL_TYPE_DEFAULT_LENGTH,
   TABLE_TEMPLATES,
 } from '@shared/templates';
+import { inferColumnsFromJson } from '@shared/schemaCodegen';
 import { buildAlterTableSql, buildCreateTableSql } from '@shared/sqlBuilder';
 import { getApi, unwrap } from '@renderer/api/client';
 import { useAppStore } from '@renderer/store/useAppStore';
 import { SqlPreviewModal } from './SqlPreviewModal';
+import { EntityCodeDrawer } from './EntityCodeDrawer';
 
 let localKeySeq = 1;
 const nextKey = (prefix: string) => `${prefix}_${Date.now()}_${localKeySeq++}`;
@@ -99,6 +105,17 @@ export const TableDesigner: React.FC = () => {
   const [draft, setDraft] = useState<TableSchema | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [colSearch, setColSearch] = useState('');
+  const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
+
+  // JSON-to-Table modal state
+  const [jsonModalOpen, setJsonModalOpen] = useState(false);
+  const [jsonInput, setJsonInput] = useState(
+    '{\n  "orderNo": "ORD20260001",\n  "userId": 1001,\n  "totalAmount": 199.50,\n  "isPaid": true,\n  "payTime": "2026-12-18 12:30:00",\n  "remark": "示例订单"\n}'
+  );
+  const [jsonSnakeCase, setJsonSnakeCase] = useState(true);
+  const [jsonAutoId, setJsonAutoId] = useState(true);
+  const [jsonAutoTimestamps, setJsonAutoTimestamps] = useState(true);
 
   useEffect(() => {
     if (!activeDatabase) {
@@ -348,7 +365,36 @@ export const TableDesigner: React.FC = () => {
     }
   };
 
+  const handleApplyJsonInfer = () => {
+    try {
+      const res = inferColumnsFromJson(jsonInput, {
+        convertSnakeCase: jsonSnakeCase,
+        ensurePrimaryKeyId: jsonAutoId,
+        appendTimestamps: jsonAutoTimestamps,
+      });
+      setDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              columns: res.columns.map((c) => ({ ...c, key: nextKey('col') })),
+            }
+          : prev
+      );
+      setJsonModalOpen(false);
+      message.success(`已从 JSON 自动反推出 ${res.columns.length} 个字段，可继续微调`);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'JSON 格式解析失败');
+    }
+  };
+
   const columnNames = draft.columns.map((c) => c.name.trim()).filter(Boolean);
+  const filteredColumns = colSearch.trim()
+    ? draft.columns.filter(
+        (c) =>
+          c.name.toLowerCase().includes(colSearch.trim().toLowerCase()) ||
+          (c.comment ?? '').toLowerCase().includes(colSearch.trim().toLowerCase())
+      )
+    : draft.columns;
 
   return (
     <Space direction="vertical" style={{ width: '100%' }} size={12}>
@@ -375,9 +421,18 @@ export const TableDesigner: React.FC = () => {
 
           <Space wrap>
             {designerMode === 'create' && (
-              <Space size={6}>
+              <Space size={6} wrap>
+                <Button
+                  size="small"
+                  type="primary"
+                  ghost
+                  icon={<FileAddOutlined />}
+                  onClick={() => setJsonModalOpen(true)}
+                >
+                  从 JSON 反推建表
+                </Button>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  一键套用表模板：
+                  模板：
                 </Typography.Text>
                 {TABLE_TEMPLATES.map((tpl) => (
                   <Button
@@ -391,6 +446,9 @@ export const TableDesigner: React.FC = () => {
                 ))}
               </Space>
             )}
+            <Button icon={<CodeOutlined />} onClick={() => setCodeDrawerOpen(true)}>
+              生成实体代码
+            </Button>
             <Button icon={<ReloadOutlined />} onClick={handleReset}>
               重置改动
             </Button>
@@ -505,6 +563,15 @@ export const TableDesigner: React.FC = () => {
                         </Tooltip>
                       ))}
                     </Space>
+                    <Input
+                      size="small"
+                      allowClear
+                      style={{ width: 170 }}
+                      prefix={<SearchOutlined style={{ color: 'var(--text-muted)' }} />}
+                      placeholder="筛选字段名/注释..."
+                      value={colSearch}
+                      onChange={(e) => setColSearch(e.target.value)}
+                    />
                   </div>
 
                   <Table<ColumnDef>
@@ -512,7 +579,7 @@ export const TableDesigner: React.FC = () => {
                     size="small"
                     pagination={false}
                     scroll={{ x: 1120 }}
-                    dataSource={draft.columns}
+                    dataSource={filteredColumns}
                     columns={[
                       {
                         title: '字段名',
@@ -814,6 +881,47 @@ export const TableDesigner: React.FC = () => {
         onCancel={() => setPreviewOpen(false)}
         onConfirm={handleSubmitDdl}
       />
+
+      <EntityCodeDrawer
+        open={codeDrawerOpen}
+        schema={draft}
+        onClose={() => setCodeDrawerOpen(false)}
+      />
+
+      <Modal
+        open={jsonModalOpen}
+        title="粘贴 JSON 样例 → 自动反推 MySQL 表字段"
+        width={640}
+        onCancel={() => setJsonModalOpen(false)}
+        onOk={handleApplyJsonInfer}
+        okText="生成并填充到表设计器"
+      >
+        <Space direction="vertical" style={{ width: '100%' }} size={12}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            粘贴任意接口 JSON 对象或数组，QuickDB 将自动识别数值、金额、布尔、日期时间、嵌套 JSON 与字符串长度。
+          </Typography.Text>
+          <Input.TextArea
+            rows={9}
+            value={jsonInput}
+            onChange={(e) => setJsonInput(e.target.value)}
+            style={{ fontFamily: "'Cascadia Code', Consolas, monospace", fontSize: 12.5 }}
+          />
+          <Space wrap size={16}>
+            <Checkbox checked={jsonSnakeCase} onChange={(e) => setJsonSnakeCase(e.target.checked)}>
+              驼峰字段名转下划线 (userId → user_id)
+            </Checkbox>
+            <Checkbox checked={jsonAutoId} onChange={(e) => setJsonAutoId(e.target.checked)}>
+              无主键时自动补充自增 id
+            </Checkbox>
+            <Checkbox
+              checked={jsonAutoTimestamps}
+              onChange={(e) => setJsonAutoTimestamps(e.target.checked)}
+            >
+              自动补充 created_at / updated_at
+            </Checkbox>
+          </Space>
+        </Space>
+      </Modal>
     </Space>
   );
 };

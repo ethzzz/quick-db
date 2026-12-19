@@ -13,6 +13,7 @@ import type {
   RedisKeyType,
   RedisScanKeysRequest,
   RedisScanKeysResult,
+  RedisServerStats,
   RedisSetKeyRequest,
   RedisZSetMember,
 } from '@shared/types';
@@ -211,6 +212,113 @@ export class RedisAdapter implements DataSourceAdapter {
       });
     }
     return list;
+  }
+
+  async getRedisServerStats(profile: ConnectionProfile): Promise<RedisServerStats> {
+    const client = await this.getClient(profile);
+    const info = await client.info();
+    const map = new Map<string, string>();
+    for (const line of info.split(/\r?\n/)) {
+      if (!line || line.startsWith('#')) continue;
+      const idx = line.indexOf(':');
+      if (idx > 0) {
+        map.set(line.slice(0, idx).trim(), line.slice(idx + 1).trim());
+      }
+    }
+
+    const hits = Number(map.get('keyspace_hits') ?? 0);
+    const misses = Number(map.get('keyspace_misses') ?? 0);
+    const totalLookups = hits + misses;
+    const hitRatePercent =
+      totalLookups > 0 ? Number(((hits / totalLookups) * 100).toFixed(2)) : 100;
+
+    const dbs = await this.listRedisDbs(profile);
+
+    return {
+      version: map.get('redis_version') ?? 'Unknown',
+      mode: map.get('redis_mode') ?? 'standalone',
+      os: map.get('os') ?? '-',
+      uptimeSeconds: Number(map.get('uptime_in_seconds') ?? 0),
+      connectedClients: Number(map.get('connected_clients') ?? 0),
+      usedMemoryHuman: map.get('used_memory_human') ?? '0B',
+      usedMemoryPeakHuman: map.get('used_memory_peak_human') ?? '0B',
+      totalCommandsProcessed: Number(map.get('total_commands_processed') ?? 0),
+      instantaneousOpsPerSec: Number(map.get('instantaneous_ops_per_sec') ?? 0),
+      keyspaceHits: hits,
+      keyspaceMisses: misses,
+      hitRatePercent,
+      dbs,
+    };
+  }
+
+  private async collectKeysByPattern(
+    client: Redis,
+    pattern: string,
+    maxKeys = 10000
+  ): Promise<string[]> {
+    const keys: string[] = [];
+    let cursor = '0';
+    let loops = 0;
+    do {
+      const [nextCursor, batch] = await client.scan(cursor, 'MATCH', pattern, 'COUNT', 500);
+      cursor = nextCursor;
+      for (const k of batch) {
+        keys.push(k);
+        if (keys.length >= maxKeys) break;
+      }
+      loops += 1;
+    } while (cursor !== '0' && keys.length < maxKeys && loops < 100);
+    return Array.from(new Set(keys));
+  }
+
+  async deleteRedisByPrefix(
+    profile: ConnectionProfile,
+    db: number,
+    prefix: string
+  ): Promise<{ deleted: number; command: string; durationMs: number }> {
+    const started = Date.now();
+    const client = await this.getClient(profile, db);
+    const pattern = prefix.endsWith('*') ? prefix : `${prefix}*`;
+    const matched = await this.collectKeysByPattern(client, pattern, 10000);
+    let deleted = 0;
+    for (let i = 0; i < matched.length; i += 200) {
+      const slice = matched.slice(i, i + 200);
+      deleted += await client.del(...slice);
+    }
+    return {
+      deleted,
+      command: `SELECT ${db}\n# SCAN MATCH "${pattern}" -> DEL ${deleted} keys`,
+      durationMs: Date.now() - started,
+    };
+  }
+
+  async expireRedisByPrefix(
+    profile: ConnectionProfile,
+    db: number,
+    prefix: string,
+    ttl: number
+  ): Promise<{ updated: number; command: string; durationMs: number }> {
+    const started = Date.now();
+    const client = await this.getClient(profile, db);
+    const pattern = prefix.endsWith('*') ? prefix : `${prefix}*`;
+    const matched = await this.collectKeysByPattern(client, pattern, 10000);
+    for (let i = 0; i < matched.length; i += 200) {
+      const slice = matched.slice(i, i + 200);
+      const pipe = client.pipeline();
+      for (const k of slice) {
+        if (ttl < 0) pipe.persist(k);
+        else pipe.expire(k, Math.floor(ttl));
+      }
+      await pipe.exec();
+    }
+    return {
+      updated: matched.length,
+      command:
+        ttl < 0
+          ? `SELECT ${db}\n# SCAN MATCH "${pattern}" -> PERSIST ${matched.length} keys`
+          : `SELECT ${db}\n# SCAN MATCH "${pattern}" -> EXPIRE ${Math.floor(ttl)} (${matched.length} keys)`,
+      durationMs: Date.now() - started,
+    };
   }
 
   async scanRedisKeys(

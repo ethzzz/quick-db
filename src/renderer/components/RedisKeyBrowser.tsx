@@ -113,6 +113,7 @@ export const RedisKeyBrowser: React.FC = () => {
   const [editSet, setEditSet] = useState<ListRow[]>([]);
   const [editZSet, setEditZSet] = useState<ZSetRow[]>([]);
   const [editTtl, setEditTtl] = useState<number>(-1);
+  const [detailFilter, setDetailFilter] = useState('');
 
   // Rename modal
   const [renameOpen, setRenameOpen] = useState(false);
@@ -147,6 +148,7 @@ export const RedisKeyBrowser: React.FC = () => {
   // Sync detail editor when key detail changes
   useEffect(() => {
     if (!activeRedisKeyDetail) return;
+    setDetailFilter('');
     setEditTtl(activeRedisKeyDetail.ttl);
     setEditString(activeRedisKeyDetail.stringValue ?? '');
     setEditHash(
@@ -449,8 +451,10 @@ export const RedisKeyBrowser: React.FC = () => {
       setSet: React.Dispatch<React.SetStateAction<ListRow[]>>;
       zset: ZSetRow[];
       setZSet: React.Dispatch<React.SetStateAction<ZSetRow[]>>;
-    }
+    },
+    filterQuery = ''
   ) => {
+    const q = filterQuery.trim().toLowerCase();
     if (type === 'string') {
       return (
         <div>
@@ -493,6 +497,11 @@ export const RedisKeyBrowser: React.FC = () => {
     }
 
     if (type === 'hash') {
+      const visibleHash = q
+        ? state.hash.filter(
+            (r) => r.field.toLowerCase().includes(q) || r.value.toLowerCase().includes(q)
+          )
+        : state.hash;
       return (
         <div>
           <div style={{ marginBottom: 8 }}>
@@ -504,14 +513,14 @@ export const RedisKeyBrowser: React.FC = () => {
                 state.setHash((prev) => [...prev, { id: uid('h'), field: '', value: '' }])
               }
             >
-              添加 Hash 字段
+              添加 Hash 字段 ({state.hash.length})
             </Button>
           </div>
           <Table<HashRow>
             rowKey="id"
             size="small"
             pagination={{ pageSize: 10 }}
-            dataSource={state.hash}
+            dataSource={visibleHash}
             columns={[
               {
                 title: 'Field (字段名)',
@@ -572,6 +581,9 @@ export const RedisKeyBrowser: React.FC = () => {
 
     if (type === 'list' || type === 'set') {
       const data = type === 'list' ? state.list : state.set;
+      const visibleData = q
+        ? data.filter((r) => r.value.toLowerCase().includes(q))
+        : data;
       const setter = type === 'list' ? state.setList : state.setSet;
       return (
         <div>
@@ -582,14 +594,16 @@ export const RedisKeyBrowser: React.FC = () => {
               icon={<PlusOutlined />}
               onClick={() => setter((prev) => [...prev, { id: uid(type), value: '' }])}
             >
-              {type === 'list' ? '追加 List 元素 (RPUSH)' : '添加 Set 成员 (SADD)'}
+              {type === 'list'
+                ? `追加 List 元素 (RPUSH · 共 ${data.length} 项)`
+                : `添加 Set 成员 (SADD · 共 ${data.length} 项)`}
             </Button>
           </div>
           <Table<ListRow>
             rowKey="id"
             size="small"
             pagination={{ pageSize: 10 }}
-            dataSource={data}
+            dataSource={visibleData}
             columns={[
               {
                 title: type === 'list' ? '下标' : '#',
@@ -633,6 +647,12 @@ export const RedisKeyBrowser: React.FC = () => {
       );
     }
 
+    const visibleZSet = q
+      ? state.zset.filter(
+          (r) => r.member.toLowerCase().includes(q) || String(r.score).includes(q)
+        )
+      : state.zset;
+
     return (
       <div>
         <div style={{ marginBottom: 8 }}>
@@ -644,14 +664,14 @@ export const RedisKeyBrowser: React.FC = () => {
               state.setZSet((prev) => [...prev, { id: uid('z'), member: '', score: 0 }])
             }
           >
-            添加 ZSet 成员与分值
+            添加 ZSet 成员与分值 (共 {state.zset.length} 项)
           </Button>
         </div>
         <Table<ZSetRow>
           rowKey="id"
           size="small"
           pagination={{ pageSize: 10 }}
-          dataSource={state.zset}
+          dataSource={visibleZSet}
           columns={[
             {
               title: 'Score (分值)',
@@ -991,18 +1011,32 @@ export const RedisKeyBrowser: React.FC = () => {
                   {activeRedisKeyDetail.type !== 'stream' &&
                   activeRedisKeyDetail.type !== 'other' ? (
                     <>
-                      {renderValueEditor(activeRedisKeyDetail.type, {
-                        str: editString,
-                        setStr: setEditString,
-                        hash: editHash,
-                        setHash: setEditHash,
-                        list: editList,
-                        setList: setEditList,
-                        set: editSet,
-                        setSet: setEditSet,
-                        zset: editZSet,
-                        setZSet: setEditZSet,
-                      })}
+                      {activeRedisKeyDetail.type !== 'string' && (
+                        <Input
+                          size="small"
+                          allowClear
+                          prefix={<SearchOutlined style={{ color: 'var(--text-muted)' }} />}
+                          placeholder={`在当前 ${activeRedisKeyDetail.type.toUpperCase()} 内部快速搜索过滤字段或成员...`}
+                          value={detailFilter}
+                          onChange={(e) => setDetailFilter(e.target.value)}
+                        />
+                      )}
+                      {renderValueEditor(
+                        activeRedisKeyDetail.type,
+                        {
+                          str: editString,
+                          setStr: setEditString,
+                          hash: editHash,
+                          setHash: setEditHash,
+                          list: editList,
+                          setList: setEditList,
+                          set: editSet,
+                          setSet: setEditSet,
+                          zset: editZSet,
+                          setZSet: setEditZSet,
+                        },
+                        detailFilter
+                      )}
 
                       <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
                         <Button

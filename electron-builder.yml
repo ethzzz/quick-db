@@ -36,10 +36,8 @@ nsis:
   installerHeaderIcon: build/icon.ico
 portable:
   artifactName: QuickDB-Portable-${version}-x64.${ext}
-# 推送到 GitHub 后，GitHub Actions 会自动传入 publish=github 生成 latest.yml；
-# 如需在本地测试自动更新发布，也可取消下方注释并填写你的 GitHub 用户名与仓库名：
-# publish:
-#   - provider: github
-#     owner: your-github-username
-#     repo: quick-db
-#     releaseType: release
+publish:
+  - provider: github
+    owner: ethzzz
+    repo: quick-db
+    releaseType: release

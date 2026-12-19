@@ -14,12 +14,14 @@ import {
 import {
   BulbOutlined,
   CodeOutlined,
+  DashboardOutlined,
   DatabaseOutlined,
   ExperimentOutlined,
   HistoryOutlined,
   KeyOutlined,
   MoonOutlined,
   PlusOutlined,
+  SearchOutlined,
   SettingOutlined,
   TableOutlined,
   ThunderboltOutlined,
@@ -30,6 +32,7 @@ import { useAppStore, type WorkspaceTab } from '@renderer/store/useAppStore';
 import { SidebarExplorer } from '@renderer/components/SidebarExplorer';
 import { ConnectionModal } from '@renderer/components/ConnectionModal';
 import { SettingsModal } from '@renderer/components/SettingsModal';
+import { CommandPaletteModal } from '@renderer/components/CommandPaletteModal';
 import { TableDesigner } from '@renderer/components/TableDesigner';
 import { MockDataGenerator } from '@renderer/components/MockDataGenerator';
 import { DataBrowser } from '@renderer/components/DataBrowser';
@@ -38,6 +41,7 @@ import { OperationHistory } from '@renderer/components/OperationHistory';
 import { RedisKeyBrowser } from '@renderer/components/RedisKeyBrowser';
 import { RedisMockGenerator } from '@renderer/components/RedisMockGenerator';
 import { RedisConsole } from '@renderer/components/RedisConsole';
+import { RedisDashboard } from '@renderer/components/RedisDashboard';
 
 const ENV_COLOR: Record<EnvironmentTag, string> = {
   local: 'blue',
@@ -55,6 +59,8 @@ export const App: React.FC = () => {
     activeTable,
     activeRedisDb,
     activeRedisKey,
+    openMySqlTabs,
+    openRedisTabs,
     activeTab,
     historyLogs,
     settings,
@@ -62,6 +68,13 @@ export const App: React.FC = () => {
     init,
     refreshConnections,
     selectConnection,
+    selectDatabase,
+    selectTable,
+    selectRedisDb,
+    selectRedisKey,
+    closeMySqlTab,
+    closeRedisTab,
+    clearPinnedTabs,
     setActiveTab,
     openCreateTableDesigner,
     triggerCreateRedisKey,
@@ -71,15 +84,19 @@ export const App: React.FC = () => {
   const [connModalOpen, setConnModalOpen] = useState(false);
   const [editingConn, setEditingConn] = useState<ConnectionProfile | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   useEffect(() => {
     void init();
   }, [init]);
 
-  // Global keyboard shortcuts (Ctrl+, Settings, Ctrl+N New Connection)
+  // Global keyboard shortcuts (Ctrl+K Palette, Ctrl+, Settings, Ctrl+N New Connection)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ',') {
         e.preventDefault();
         setSettingsOpen(true);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n' && !e.shiftKey) {
@@ -119,6 +136,20 @@ export const App: React.FC = () => {
     void updateSettings({ themeMode: next });
   };
 
+  const handleSwitchMySqlPinnedTab = async (database: string, table: string) => {
+    if (activeDatabase !== database) {
+      await selectDatabase(database);
+    }
+    await selectTable(table);
+  };
+
+  const handleSwitchRedisPinnedTab = async (db: number, key: string) => {
+    if (activeRedisDb !== db) {
+      await selectRedisDb(db);
+    }
+    await selectRedisKey(key);
+  };
+
   const renderWelcome = () => (
     <div className="workspace-content">
       <div style={{ maxWidth: 960, margin: '24px auto' }}>
@@ -136,15 +167,15 @@ export const App: React.FC = () => {
               欢迎使用 QuickDB
             </Typography.Title>
             <Typography.Paragraph type="secondary" style={{ fontSize: 14, marginBottom: 6 }}>
-              告别繁琐的手写 DDL / Redis CLI 与多层级弹窗：通过表单点选、一键字段模板和智能批量造数，
-              提交前随时预览生成的标准 SQL 或 Redis 命令，快速完成日常后端开发与联调操作。
+              告别繁琐的手写 DDL / Redis CLI 与多层级弹窗：支持 JSON 一键反推建表、多语言实体代码生成、
+              批量造测试数据、Redis 实时监控与前缀树形批处理，提交前随时预览完整命令与回滚参考。
             </Typography.Paragraph>
             <Space wrap>
               <Button type="primary" size="large" icon={<PlusOutlined />} onClick={handleOpenNewConn}>
-                立即新建 MySQL / Redis 连接 (Ctrl+N)
+                新建 MySQL / Redis 连接 (Ctrl+N)
               </Button>
-              <Button size="large" icon={<HistoryOutlined />} onClick={() => setActiveTab('history')}>
-                查看操作日志 ({historyLogs.length})
+              <Button size="large" icon={<SearchOutlined />} onClick={() => setPaletteOpen(true)}>
+                快捷命令面板 (Ctrl+K)
               </Button>
               <Button size="large" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>
                 偏好设置与备份 (Ctrl+,)
@@ -155,18 +186,18 @@ export const App: React.FC = () => {
 
         <Row gutter={[14, 14]}>
           <Col xs={24} md={8}>
-            <Card size="small" title="1. MySQL 点选建表 / 改表" style={{ height: '100%', borderRadius: 10 }}>
-              内置用户/订单/字典表模板，一键添加主键、时间戳、软删字段，自动计算 ALTER TABLE 差异并预览 SQL。
+            <Card size="small" title="1. MySQL 效率包" style={{ height: '100%', borderRadius: 10 }}>
+              粘贴 JSON 自动反推建表、一键生成 Java/Go/TS/Python 实体代码、CSV/JSON 批量导入导出、智能造数与差异改表。
             </Card>
           </Col>
           <Col xs={24} md={8}>
-            <Card size="small" title="2. 智能批量造测试数据" style={{ height: '100%', borderRadius: 10 }}>
-              MySQL 自动匹配姓名/手机/金额/日期分批事务写入；Redis 支持 5 大类型与防雪崩随机 TTL Pipeline 批量写入。
+            <Card size="small" title="2. Redis 深度工作台" style={{ height: '100%', borderRadius: 10 }}>
+              实时监控仪表盘（内存/QPS/命中率）、前缀树形折叠与批量删/改 TTL、五种类型表单编辑与集合内部搜索。
             </Card>
           </Col>
           <Col xs={24} md={8}>
-            <Card size="small" title="3. Redis 前缀树与表单编辑" style={{ height: '100%', borderRadius: 10 }}>
-              支持按冒号树形分组折叠、String/JSON 一键格式化、Hash/List/Set/ZSet 表格化编辑、快捷 TTL 与 CLI 控制台。
+            <Card size="small" title="3. IDE 级顺滑体验" style={{ height: '100%', borderRadius: 10 }}>
+              多标签页并行切换表与 Key、Ctrl+K 全局快搜跳转、常用 SQL/Redis 收藏夹、深浅色主题与生产环境二次防误操。
             </Card>
           </Col>
         </Row>
@@ -231,6 +262,49 @@ export const App: React.FC = () => {
         />
       </div>
 
+      {openMySqlTabs.length > 0 && (
+        <div className="pinned-tabs-bar">
+          {openMySqlTabs.map((item) => {
+            const isActive = activeDatabase === item.database && activeTable === item.table;
+            return (
+              <div
+                key={`${item.database}.${item.table}`}
+                className={`pinned-tab-chip ${isActive ? 'active' : ''}`}
+                onClick={() => void handleSwitchMySqlPinnedTab(item.database, item.table)}
+              >
+                <TableOutlined style={{ fontSize: 11 }} />
+                <span>
+                  {item.database === activeDatabase
+                    ? item.table
+                    : `${item.database}.${item.table}`}
+                </span>
+                <button
+                  type="button"
+                  className="pinned-tab-close"
+                  title="关闭标签"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void closeMySqlTab(item.database, item.table);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+          {openMySqlTabs.length > 1 && (
+            <Button
+              type="link"
+              size="small"
+              style={{ fontSize: 11, padding: '0 4px', marginLeft: 'auto' }}
+              onClick={clearPinnedTabs}
+            >
+              关闭全部
+            </Button>
+          )}
+        </div>
+      )}
+
       <div className="workspace-content">
         {activeTab === 'data' && <DataBrowser />}
         {activeTab === 'designer' && <TableDesigner />}
@@ -255,6 +329,15 @@ export const App: React.FC = () => {
                 <Space size={6}>
                   <KeyOutlined />
                   <span>Key 浏览与表单编辑</span>
+                </Space>
+              ),
+            },
+            {
+              key: 'redis-dashboard',
+              label: (
+                <Space size={6}>
+                  <DashboardOutlined />
+                  <span>服务监控仪表盘</span>
                 </Space>
               ),
             },
@@ -289,8 +372,50 @@ export const App: React.FC = () => {
         />
       </div>
 
+      {openRedisTabs.length > 0 && (
+        <div className="pinned-tabs-bar">
+          {openRedisTabs.map((item) => {
+            const isActive = activeRedisDb === item.db && activeRedisKey === item.key;
+            return (
+              <div
+                key={`${item.db}::${item.key}`}
+                className={`pinned-tab-chip ${isActive ? 'active' : ''}`}
+                onClick={() => void handleSwitchRedisPinnedTab(item.db, item.key)}
+              >
+                <KeyOutlined style={{ fontSize: 11 }} />
+                <span style={{ fontFamily: 'monospace' }}>
+                  {item.db === activeRedisDb ? item.key : `[DB${item.db}] ${item.key}`}
+                </span>
+                <button
+                  type="button"
+                  className="pinned-tab-close"
+                  title="关闭标签"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void closeRedisTab(item.db, item.key);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+          {openRedisTabs.length > 1 && (
+            <Button
+              type="link"
+              size="small"
+              style={{ fontSize: 11, padding: '0 4px', marginLeft: 'auto' }}
+              onClick={clearPinnedTabs}
+            >
+              关闭全部
+            </Button>
+          )}
+        </div>
+      )}
+
       <div className="workspace-content">
         {activeTab === 'redis-keys' && <RedisKeyBrowser />}
+        {activeTab === 'redis-dashboard' && <RedisDashboard />}
         {activeTab === 'redis-mock' && <RedisMockGenerator />}
         {activeTab === 'redis-console' && <RedisConsole />}
         {activeTab === 'history' && <OperationHistory />}
@@ -308,7 +433,7 @@ export const App: React.FC = () => {
           </span>
           <span>QuickDB</span>
           <Tag color="blue" style={{ fontWeight: 500, marginLeft: 2 }}>
-            v{appInfo?.version ?? '1.2.0'}
+            v{appInfo?.version ?? '1.3.0'}
           </Tag>
         </div>
 
@@ -370,12 +495,21 @@ export const App: React.FC = () => {
             </>
           ) : (
             <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-              未选择数据源连接 · 点击左侧新建 MySQL 或 Redis 连接开始使用
+              未选择数据源连接 · 按 Ctrl+K 快搜或点击左侧新建连接
             </Typography.Text>
           )}
         </Space>
 
         <Space size={8}>
+          <Tooltip title="快速跳转表、Key、连接、收藏命令或操作 (Ctrl+K)">
+            <Button
+              size="small"
+              icon={<SearchOutlined />}
+              onClick={() => setPaletteOpen(true)}
+            >
+              快搜 Ctrl+K
+            </Button>
+          </Tooltip>
           {activeConn?.type === 'mysql' && activeDatabase && (
             <Button
               type="primary"
@@ -404,7 +538,7 @@ export const App: React.FC = () => {
               icon={<HistoryOutlined />}
               onClick={() => setActiveTab('history')}
             >
-              操作日志
+              日志
             </Button>
           </Badge>
           <Tooltip title={settings.themeMode === 'dark' ? '切换浅色主题' : '切换深色主题'}>
@@ -459,6 +593,13 @@ export const App: React.FC = () => {
       />
 
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+
+      <CommandPaletteModal
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onOpenNewConnection={handleOpenNewConn}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
     </div>
   );
 };

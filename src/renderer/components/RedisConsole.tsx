@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Empty, Input, Space, Tag, Typography, message } from 'antd';
 import {
+  BookOutlined,
   ClearOutlined,
   CopyOutlined,
   PlayCircleOutlined,
@@ -9,6 +10,7 @@ import {
 import type { RedisCommandResult } from '@shared/types';
 import { getApi, unwrap } from '@renderer/api/client';
 import { useAppStore } from '@renderer/store/useAppStore';
+import { SnippetsDrawer } from './SnippetsDrawer';
 
 const SNIPPETS = [
   { label: 'PING', cmd: 'PING' },
@@ -34,6 +36,7 @@ export const RedisConsole: React.FC = () => {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<RedisCommandResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
 
   useEffect(() => {
     if (pendingRedisCommand) {
@@ -113,6 +116,9 @@ export const RedisConsole: React.FC = () => {
           </Space>
 
           <Space>
+            <Button icon={<BookOutlined />} onClick={() => setSnippetsOpen(true)}>
+              命令收藏夹
+            </Button>
             <Button icon={<ClearOutlined />} onClick={() => setCommandLine('')}>
               清空
             </Button>
@@ -182,6 +188,13 @@ export const RedisConsole: React.FC = () => {
           </pre>
         </div>
       )}
+      <SnippetsDrawer
+        open={snippetsOpen}
+        engine="redis"
+        initialContent={commandLine}
+        onClose={() => setSnippetsOpen(false)}
+        onApply={(content) => setCommandLine(content)}
+      />
     </Space>
   );
 };

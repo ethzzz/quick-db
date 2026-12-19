@@ -40,7 +40,10 @@ const CATEGORY_LABELS: Record<OperationCategory, { label: string; color: string 
   REDIS_RENAME: { label: 'Redis 重命名', color: 'orange' },
   REDIS_FLUSHDB: { label: 'Redis 清空库', color: 'error' },
   REDIS_BATCH_MOCK: { label: 'Redis 造数', color: 'purple' },
+  REDIS_PREFIX_OP: { label: 'Redis 前缀批处理', color: 'orange' },
   REDIS_CMD: { label: 'Redis 命令', color: 'magenta' },
+  BATCH_IMPORT: { label: '批量导入', color: 'cyan' },
+  CLONE_TABLE: { label: '复制表', color: 'blue' },
 };
 
 const ENV_COLOR: Record<EnvironmentTag, string> = {

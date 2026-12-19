@@ -147,6 +147,59 @@ body,
   flex-shrink: 0;
 }
 
+.pinned-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.pinned-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.pinned-tab-chip:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.pinned-tab-chip.active {
+  background: var(--bg-active);
+  border-color: var(--accent);
+  color: var(--text-active);
+  font-weight: 600;
+}
+
+.pinned-tab-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  cursor: pointer;
+  padding: 0 2px;
+  line-height: 1;
+  font-size: 13px;
+}
+
+.pinned-tab-close:hover {
+  opacity: 1;
+}
+
 .workspace-content {
   flex: 1;
   min-height: 0;

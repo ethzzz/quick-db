@@ -2,6 +2,7 @@ import { app, dialog, ipcMain, shell } from 'electron';
 import fs from 'node:fs';
 import type {
   AppSettings,
+  BatchImportRowsRequest,
   BatchMockInsertRequest,
   ConnectionInput,
   ExecuteSqlRequest,
@@ -10,12 +11,14 @@ import type {
   RedisBatchMockRequest,
   RedisScanKeysRequest,
   RedisSetKeyRequest,
+  SnippetInput,
 } from '@shared/types';
 import { quoteId } from '@shared/sqlBuilder';
 import { adapterRegistry } from '@main/adapters';
 import { connectionStore } from '@main/storage/connectionStore';
 import { historyStore } from '@main/storage/historyStore';
 import { settingsStore } from '@main/storage/settingsStore';
+import { snippetStore } from '@main/storage/snippetStore';
 import { updaterService } from '@main/updater';
 
 function ok<T>(data: T): IpcResponse<T> {
@@ -438,12 +441,156 @@ export function registerIpcHandlers(): void {
     }
   });
 
+  ipcMain.handle('mysql:batchImportRows', async (_e, req: BatchImportRowsRequest) => {
+    const started = Date.now();
+    const profile = connectionStore.getById(req.connectionId);
+    try {
+      if (!profile) throw new Error('找不到对应的数据库连接配置');
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.batchImportRows) throw new Error(`${profile.type} 暂不支持批量导入`);
+      const res = await adapter.batchImportRows(profile, req);
+      historyStore.append({
+        connectionId: profile.id,
+        connectionName: profile.name,
+        env: profile.env,
+        database: req.database,
+        table: req.table,
+        category: 'BATCH_IMPORT',
+        summary: `批量导入 ${res.insertedRows} 条数据（分 ${res.chunkCount} 批事务提交）`,
+        sql: `-- Batch imported ${res.insertedRows} rows into ${req.database}.${req.table}`,
+        status: 'success',
+        affectedRows: res.insertedRows,
+        durationMs: res.durationMs,
+      });
+      return ok(res);
+    } catch (err) {
+      if (profile) {
+        historyStore.append({
+          connectionId: profile.id,
+          connectionName: profile.name,
+          env: profile.env,
+          database: req.database,
+          table: req.table,
+          category: 'BATCH_IMPORT',
+          summary: `批量导入 ${req.rows.length} 条数据失败（已回滚）`,
+          sql: `-- Failed batch import into ${req.database}.${req.table}`,
+          status: 'error',
+          durationMs: Date.now() - started,
+          errorMessage: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return fail(err);
+    }
+  });
+
   ipcMain.handle('redis:listDbs', async (_e, connectionId: string) => {
     try {
       const profile = requireProfile(connectionId);
       const adapter = adapterRegistry.get(profile.type);
       if (!adapter.listRedisDbs) throw new Error(`${profile.type} 不支持 Redis 逻辑库查询`);
       return ok(await adapter.listRedisDbs(profile));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('redis:getServerStats', async (_e, connectionId: string) => {
+    try {
+      const profile = requireProfile(connectionId);
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.getRedisServerStats) throw new Error(`${profile.type} 不支持 Redis 监控指标`);
+      return ok(await adapter.getRedisServerStats(profile));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle(
+    'redis:deleteByPrefix',
+    async (_e, payload: { connectionId: string; db: number; prefix: string }) => {
+      const profile = connectionStore.getById(payload.connectionId);
+      try {
+        if (!profile) throw new Error('找不到对应的连接配置');
+        const adapter = adapterRegistry.get(profile.type);
+        if (!adapter.deleteRedisByPrefix) throw new Error(`${profile.type} 不支持按前缀删除`);
+        const res = await adapter.deleteRedisByPrefix(profile, payload.db, payload.prefix);
+        historyStore.append({
+          connectionId: profile.id,
+          connectionName: profile.name,
+          env: profile.env,
+          database: `DB ${payload.db}`,
+          table: `${payload.prefix}*`,
+          category: 'REDIS_PREFIX_OP',
+          summary: `按前缀 "${payload.prefix}*" 批量删除 ${res.deleted} 个 Key`,
+          sql: res.command,
+          status: 'success',
+          affectedRows: res.deleted,
+          durationMs: res.durationMs,
+        });
+        return ok(res);
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'redis:expireByPrefix',
+    async (_e, payload: { connectionId: string; db: number; prefix: string; ttl: number }) => {
+      const profile = connectionStore.getById(payload.connectionId);
+      try {
+        if (!profile) throw new Error('找不到对应的连接配置');
+        const adapter = adapterRegistry.get(profile.type);
+        if (!adapter.expireRedisByPrefix) throw new Error(`${profile.type} 不支持按前缀设置 TTL`);
+        const res = await adapter.expireRedisByPrefix(
+          profile,
+          payload.db,
+          payload.prefix,
+          payload.ttl
+        );
+        historyStore.append({
+          connectionId: profile.id,
+          connectionName: profile.name,
+          env: profile.env,
+          database: `DB ${payload.db}`,
+          table: `${payload.prefix}*`,
+          category: 'REDIS_PREFIX_OP',
+          summary:
+            payload.ttl < 0
+              ? `按前缀 "${payload.prefix}*" 设 ${res.updated} 个 Key 为永不过期`
+              : `按前缀 "${payload.prefix}*" 设 ${res.updated} 个 Key 过期时间 ${payload.ttl}s`,
+          sql: res.command,
+          status: 'success',
+          affectedRows: res.updated,
+          durationMs: res.durationMs,
+        });
+        return ok(res);
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle('snippets:list', async () => {
+    try {
+      return ok(snippetStore.list());
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('snippets:save', async (_e, input: SnippetInput) => {
+    try {
+      return ok(snippetStore.save(input));
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('snippets:delete', async (_e, id: string) => {
+    try {
+      snippetStore.delete(id);
+      return ok({ id });
     } catch (err) {
       return fail(err);
     }

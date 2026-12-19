@@ -224,7 +224,10 @@ export type OperationCategory =
   | 'REDIS_RENAME'
   | 'REDIS_FLUSHDB'
   | 'REDIS_BATCH_MOCK'
-  | 'REDIS_CMD';
+  | 'REDIS_PREFIX_OP'
+  | 'REDIS_CMD'
+  | 'BATCH_IMPORT'
+  | 'CLONE_TABLE';
 
 export type RedisKeyType = 'string' | 'hash' | 'list' | 'set' | 'zset' | 'stream' | 'other';
 
@@ -327,6 +330,53 @@ export interface RedisCommandResult {
   command: string;
   output: string;
   durationMs: number;
+}
+
+export interface RedisServerStats {
+  version: string;
+  mode: string;
+  os: string;
+  uptimeSeconds: number;
+  connectedClients: number;
+  usedMemoryHuman: string;
+  usedMemoryPeakHuman: string;
+  totalCommandsProcessed: number;
+  instantaneousOpsPerSec: number;
+  keyspaceHits: number;
+  keyspaceMisses: number;
+  hitRatePercent: number;
+  dbs: RedisDbInfo[];
+}
+
+export interface BatchImportRowsRequest {
+  connectionId: string;
+  database: string;
+  table: string;
+  rows: Record<string, unknown>[];
+  chunkSize?: number;
+}
+
+export interface BatchImportRowsResult {
+  insertedRows: number;
+  chunkCount: number;
+  durationMs: number;
+}
+
+export interface SnippetItem {
+  id: string;
+  title: string;
+  engine: 'mysql' | 'redis';
+  content: string;
+  description?: string;
+  createdAt: string;
+}
+
+export interface SnippetInput {
+  id?: string;
+  title: string;
+  engine: 'mysql' | 'redis';
+  content: string;
+  description?: string;
 }
 
 export interface OperationLog {
@@ -450,9 +500,11 @@ export interface QuickDbApi {
     queryRows: (req: QueryRowsRequest) => Promise<IpcResponse<QueryRowsResult>>;
     executeSql: (req: ExecuteSqlRequest) => Promise<IpcResponse<ExecuteSqlResult>>;
     batchMockInsert: (req: BatchMockInsertRequest) => Promise<IpcResponse<BatchMockInsertResult>>;
+    batchImportRows: (req: BatchImportRowsRequest) => Promise<IpcResponse<BatchImportRowsResult>>;
   };
   redis: {
     listDbs: (connectionId: string) => Promise<IpcResponse<RedisDbInfo[]>>;
+    getServerStats: (connectionId: string) => Promise<IpcResponse<RedisServerStats>>;
     scanKeys: (req: RedisScanKeysRequest) => Promise<IpcResponse<RedisScanKeysResult>>;
     getKeyDetail: (
       connectionId: string,
@@ -477,6 +529,17 @@ export interface QuickDbApi {
       db: number;
       keys: string[];
     }) => Promise<IpcResponse<{ deleted: number; command: string; durationMs: number }>>;
+    deleteByPrefix: (payload: {
+      connectionId: string;
+      db: number;
+      prefix: string;
+    }) => Promise<IpcResponse<{ deleted: number; command: string; durationMs: number }>>;
+    expireByPrefix: (payload: {
+      connectionId: string;
+      db: number;
+      prefix: string;
+      ttl: number;
+    }) => Promise<IpcResponse<{ updated: number; command: string; durationMs: number }>>;
     flushDb: (payload: {
       connectionId: string;
       db: number;
@@ -487,6 +550,11 @@ export interface QuickDbApi {
       db: number;
       commandLine: string;
     }) => Promise<IpcResponse<RedisCommandResult>>;
+  };
+  snippets: {
+    list: () => Promise<IpcResponse<SnippetItem[]>>;
+    save: (input: SnippetInput) => Promise<IpcResponse<SnippetItem>>;
+    delete: (id: string) => Promise<IpcResponse<{ id: string }>>;
   };
   history: {
     list: (limit?: number) => Promise<IpcResponse<OperationLog[]>>;

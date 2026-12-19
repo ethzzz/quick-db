@@ -24,7 +24,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -56,7 +56,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -72,4 +72,4 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           pnpm run build
-          pnpm exec electron-builder --win --x64 --publish always -c.win.signAndEditExecutable=true -c.publish.provider=github -c.publish.releaseType=release
+          pnpm exec electron-builder --win --x64 --publish always -c.win.signAndEditExecutable=true

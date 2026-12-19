@@ -1,5 +1,7 @@
 import type {
   AdapterCapability,
+  BatchImportRowsRequest,
+  BatchImportRowsResult,
   BatchMockInsertRequest,
   BatchMockInsertResult,
   ConnectionInput,
@@ -17,6 +19,7 @@ import type {
   RedisKeyDetail,
   RedisScanKeysRequest,
   RedisScanKeysResult,
+  RedisServerStats,
   RedisSetKeyRequest,
   TableSchema,
   TableSummary,
@@ -53,9 +56,14 @@ export interface DataSourceAdapter {
     profile: ConnectionProfile,
     req: BatchMockInsertRequest
   ): Promise<BatchMockInsertResult>;
+  batchImportRows?(
+    profile: ConnectionProfile,
+    req: BatchImportRowsRequest
+  ): Promise<BatchImportRowsResult>;
 
   // Key-Value operations (implemented by Redis)
   listRedisDbs?(profile: ConnectionProfile): Promise<RedisDbInfo[]>;
+  getRedisServerStats?(profile: ConnectionProfile): Promise<RedisServerStats>;
   scanRedisKeys?(
     profile: ConnectionProfile,
     req: RedisScanKeysRequest
@@ -86,6 +94,17 @@ export interface DataSourceAdapter {
     db: number,
     keys: string[]
   ): Promise<{ deleted: number; command: string; durationMs: number }>;
+  deleteRedisByPrefix?(
+    profile: ConnectionProfile,
+    db: number,
+    prefix: string
+  ): Promise<{ deleted: number; command: string; durationMs: number }>;
+  expireRedisByPrefix?(
+    profile: ConnectionProfile,
+    db: number,
+    prefix: string,
+    ttl: number
+  ): Promise<{ updated: number; command: string; durationMs: number }>;
   flushRedisDb?(
     profile: ConnectionProfile,
     db: number

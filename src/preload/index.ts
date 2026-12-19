@@ -45,9 +45,11 @@ const api: QuickDbApi = {
     queryRows: (req) => ipcRenderer.invoke('mysql:queryRows', req),
     executeSql: (req) => ipcRenderer.invoke('mysql:executeSql', req),
     batchMockInsert: (req) => ipcRenderer.invoke('mysql:batchMockInsert', req),
+    batchImportRows: (req) => ipcRenderer.invoke('mysql:batchImportRows', req),
   },
   redis: {
     listDbs: (connectionId) => ipcRenderer.invoke('redis:listDbs', connectionId),
+    getServerStats: (connectionId) => ipcRenderer.invoke('redis:getServerStats', connectionId),
     scanKeys: (req) => ipcRenderer.invoke('redis:scanKeys', req),
     getKeyDetail: (connectionId, db, key) =>
       ipcRenderer.invoke('redis:getKeyDetail', connectionId, db, key),
@@ -55,9 +57,16 @@ const api: QuickDbApi = {
     updateTtl: (payload) => ipcRenderer.invoke('redis:updateTtl', payload),
     renameKey: (payload) => ipcRenderer.invoke('redis:renameKey', payload),
     deleteKeys: (payload) => ipcRenderer.invoke('redis:deleteKeys', payload),
+    deleteByPrefix: (payload) => ipcRenderer.invoke('redis:deleteByPrefix', payload),
+    expireByPrefix: (payload) => ipcRenderer.invoke('redis:expireByPrefix', payload),
     flushDb: (payload) => ipcRenderer.invoke('redis:flushDb', payload),
     batchMockKeys: (req) => ipcRenderer.invoke('redis:batchMockKeys', req),
     executeCommand: (payload) => ipcRenderer.invoke('redis:executeCommand', payload),
+  },
+  snippets: {
+    list: () => ipcRenderer.invoke('snippets:list'),
+    save: (input) => ipcRenderer.invoke('snippets:save', input),
+    delete: (id) => ipcRenderer.invoke('snippets:delete', id),
   },
   history: {
     list: (limit) => ipcRenderer.invoke('history:list', limit),

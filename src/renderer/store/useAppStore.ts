@@ -10,6 +10,8 @@ import type {
   RedisKeyDetail,
   RedisKeySummary,
   RedisKeyType,
+  SnippetInput,
+  SnippetItem,
   TableSchema,
   TableSummary,
 } from '@shared/types';
@@ -23,7 +25,18 @@ export type WorkspaceTab =
   | 'history'
   | 'redis-keys'
   | 'redis-mock'
+  | 'redis-dashboard'
   | 'redis-console';
+
+export interface PinnedMySqlTab {
+  database: string;
+  table: string;
+}
+
+export interface PinnedRedisTab {
+  db: number;
+  key: string;
+}
 
 export type DesignerMode = 'create' | 'alter';
 
@@ -51,6 +64,9 @@ interface AppState {
   redisNewKeyTrigger: number;
 
   historyLogs: OperationLog[];
+  snippets: SnippetItem[];
+  openMySqlTabs: PinnedMySqlTab[];
+  openRedisTabs: PinnedRedisTab[];
   settings: AppSettings;
   appInfo: AppInfo | null;
   pendingConsoleSql: string | null;
@@ -99,6 +115,12 @@ interface AppState {
   consumePendingConsoleSql: () => void;
   replayInRedisConsole: (cmd: string) => void;
   consumePendingRedisCommand: () => void;
+  closeMySqlTab: (database: string, table: string) => Promise<void>;
+  closeRedisTab: (db: number, key: string) => Promise<void>;
+  clearPinnedTabs: () => void;
+  refreshSnippets: () => Promise<void>;
+  saveSnippet: (input: SnippetInput) => Promise<SnippetItem>;
+  deleteSnippet: (id: string) => Promise<void>;
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -123,6 +145,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   redisNewKeyTrigger: 0,
 
   historyLogs: [],
+  snippets: [],
+  openMySqlTabs: [],
+  openRedisTabs: [],
   settings: {
     themeMode: 'system',
     defaultPageSize: 20,
@@ -149,14 +174,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ loadingConnections: true });
     try {
       const api = getApi();
-      const [adapters, connections, historyLogs, settings, appInfo] = await Promise.all([
+      const [adapters, connections, historyLogs, settings, appInfo, snippets] = await Promise.all([
         unwrap(api.adapters.list()),
         unwrap(api.connections.list()),
         unwrap(api.history.list(200)),
         unwrap(api.settings.get()),
         unwrap(api.system.getAppInfo()),
+        unwrap(api.snippets.list()),
       ]);
-      set({ adapters, connections, historyLogs, settings, appInfo });
+      set({ adapters, connections, historyLogs, settings, appInfo, snippets });
     } finally {
       set({ loadingConnections: false });
     }
@@ -222,6 +248,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       redisTypeFilter: 'all',
       activeRedisKey: null,
       activeRedisKeyDetail: null,
+      openMySqlTabs: [],
+      openRedisTabs: [],
     });
 
     if (!conn) return;
@@ -298,8 +326,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
+    const prevTabs = get().openMySqlTabs;
+    const exists = prevTabs.some((t) => t.database === db && t.table === table);
+    const nextTabs = exists
+      ? prevTabs
+      : [...prevTabs, { database: db, table }].slice(-12);
+
     set({
       activeTable: table,
+      openMySqlTabs: nextTabs,
       designerMode: 'alter',
       ...(preferredTab ? { activeTab: preferredTab } : {}),
     });
@@ -390,7 +425,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ activeRedisKey: null, activeRedisKeyDetail: null });
       return;
     }
-    set({ activeRedisKey: key, activeTab: 'redis-keys' });
+    const prevTabs = get().openRedisTabs;
+    const exists = prevTabs.some((t) => t.db === activeRedisDb && t.key === key);
+    const nextTabs = exists
+      ? prevTabs
+      : [...prevTabs, { db: activeRedisDb, key }].slice(-12);
+
+    set({ activeRedisKey: key, openRedisTabs: nextTabs, activeTab: 'redis-keys' });
     await get().refreshActiveRedisKeyDetail();
     // Keep DB reference consistent
     if (get().activeRedisDb !== activeRedisDb) return;
@@ -461,5 +502,59 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   consumePendingRedisCommand: () => {
     set({ pendingRedisCommand: null });
+  },
+
+  closeMySqlTab: async (database, table) => {
+    const next = get().openMySqlTabs.filter(
+      (t) => !(t.database === database && t.table === table)
+    );
+    set({ openMySqlTabs: next });
+    if (get().activeDatabase === database && get().activeTable === table) {
+      const fallback = next[next.length - 1];
+      if (fallback) {
+        if (get().activeDatabase !== fallback.database) {
+          await get().selectDatabase(fallback.database);
+        }
+        await get().selectTable(fallback.table);
+      } else {
+        set({ activeTable: null, activeTableSchema: null });
+      }
+    }
+  },
+
+  closeRedisTab: async (db, key) => {
+    const next = get().openRedisTabs.filter((t) => !(t.db === db && t.key === key));
+    set({ openRedisTabs: next });
+    if (get().activeRedisDb === db && get().activeRedisKey === key) {
+      const fallback = next[next.length - 1];
+      if (fallback) {
+        if (get().activeRedisDb !== fallback.db) {
+          await get().selectRedisDb(fallback.db);
+        }
+        await get().selectRedisKey(fallback.key);
+      } else {
+        set({ activeRedisKey: null, activeRedisKeyDetail: null });
+      }
+    }
+  },
+
+  clearPinnedTabs: () => {
+    set({ openMySqlTabs: [], openRedisTabs: [] });
+  },
+
+  refreshSnippets: async () => {
+    const snippets = await unwrap(getApi().snippets.list());
+    set({ snippets });
+  },
+
+  saveSnippet: async (input) => {
+    const saved = await unwrap(getApi().snippets.save(input));
+    await get().refreshSnippets();
+    return saved;
+  },
+
+  deleteSnippet: async (id) => {
+    await unwrap(getApi().snippets.delete(id));
+    await get().refreshSnippets();
   },
 }));

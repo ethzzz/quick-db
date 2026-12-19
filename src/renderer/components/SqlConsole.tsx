@@ -11,6 +11,7 @@ import {
   message,
 } from 'antd';
 import {
+  BookOutlined,
   ClearOutlined,
   DownloadOutlined,
   PlayCircleOutlined,
@@ -20,6 +21,7 @@ import type { ExecuteSqlResult } from '@shared/types';
 import { qualifyTable } from '@shared/sqlBuilder';
 import { getApi, unwrap } from '@renderer/api/client';
 import { useAppStore } from '@renderer/store/useAppStore';
+import { SnippetsDrawer } from './SnippetsDrawer';
 
 export const SqlConsole: React.FC = () => {
   const {
@@ -37,6 +39,7 @@ export const SqlConsole: React.FC = () => {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<ExecuteSqlResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [snippetsOpen, setSnippetsOpen] = useState(false);
 
   useEffect(() => {
     if (pendingConsoleSql) {
@@ -147,6 +150,9 @@ export const SqlConsole: React.FC = () => {
           </Space>
 
           <Space>
+            <Button icon={<BookOutlined />} onClick={() => setSnippetsOpen(true)}>
+              SQL 收藏夹
+            </Button>
             <Button icon={<ClearOutlined />} onClick={() => setSql('')}>
               清空
             </Button>
@@ -237,6 +243,14 @@ export const SqlConsole: React.FC = () => {
           )}
         </div>
       )}
+
+      <SnippetsDrawer
+        open={snippetsOpen}
+        engine="mysql"
+        initialContent={sql}
+        onClose={() => setSnippetsOpen(false)}
+        onApply={(content) => setSql(content)}
+      />
     </Space>
   );
 };

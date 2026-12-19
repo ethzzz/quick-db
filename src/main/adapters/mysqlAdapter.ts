@@ -2,6 +2,8 @@ import mysql from 'mysql2/promise';
 import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import type {
   AdapterCapability,
+  BatchImportRowsRequest,
+  BatchImportRowsResult,
   BatchMockInsertRequest,
   BatchMockInsertResult,
   ColumnDef,
@@ -509,6 +511,52 @@ export class MySqlAdapter implements DataSourceAdapter {
       chunkCount: sqlChunks.length,
       durationMs: Date.now() - started,
       sampleSql,
+    };
+  }
+
+  async batchImportRows(
+    profile: ConnectionProfile,
+    req: BatchImportRowsRequest
+  ): Promise<BatchImportRowsResult> {
+    const started = Date.now();
+    if (!req.rows || req.rows.length === 0) {
+      throw new Error('没有可导入的数据行');
+    }
+    const schema = await this.getTableSchema(profile, req.database, req.table);
+    const chunkSize = Math.max(1, Math.min(req.chunkSize ?? 200, 1000));
+    const sqlChunks = buildBatchInsertSqlChunks(
+      req.database,
+      req.table,
+      schema.columns,
+      req.rows,
+      chunkSize
+    );
+    if (sqlChunks.length === 0) {
+      throw new Error('未能生成有效的 INSERT 语句，请检查列映射');
+    }
+
+    const pool = this.getPool(profile);
+    const conn = await pool.getConnection();
+    let insertedRows = 0;
+
+    try {
+      await conn.beginTransaction();
+      for (const chunkSql of sqlChunks) {
+        const [res] = await conn.query<ResultSetHeader>(chunkSql);
+        insertedRows += res.affectedRows ?? 0;
+      }
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback().catch(() => {});
+      throw err;
+    } finally {
+      conn.release();
+    }
+
+    return {
+      insertedRows,
+      chunkCount: sqlChunks.length,
+      durationMs: Date.now() - started,
     };
   }
 }

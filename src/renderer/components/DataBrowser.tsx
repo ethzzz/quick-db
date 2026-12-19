@@ -17,6 +17,7 @@ import {
   message,
 } from 'antd';
 import {
+  CodeOutlined,
   CopyOutlined,
   DeleteOutlined,
   DownloadOutlined,
@@ -26,6 +27,7 @@ import {
   PlusOutlined,
   ReloadOutlined,
   SearchOutlined,
+  UploadOutlined,
 } from '@ant-design/icons';
 import type { ColumnDef, FilterCondition, FilterOperator } from '@shared/types';
 import {
@@ -41,6 +43,8 @@ import {
 import { getApi, unwrap } from '@renderer/api/client';
 import { useAppStore } from '@renderer/store/useAppStore';
 import { SqlPreviewModal } from './SqlPreviewModal';
+import { DataImportModal } from './DataImportModal';
+import { EntityCodeDrawer } from './EntityCodeDrawer';
 
 const OPERATORS: FilterOperator[] = [
   '=',
@@ -115,6 +119,8 @@ export const DataBrowser: React.FC = () => {
     danger?: boolean;
   } | null>(null);
   const [executing, setExecuting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
 
   const fetchRows = useCallback(
     async (opts?: { nextPage?: number; nextPageSize?: number; nextFilters?: FilterCondition[] }) => {
@@ -474,6 +480,12 @@ export const DataBrowser: React.FC = () => {
             >
               批量造测试数据
             </Button>
+            <Button icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>
+              导入 JSON / CSV
+            </Button>
+            <Button icon={<CodeOutlined />} onClick={() => setCodeDrawerOpen(true)}>
+              生成实体代码
+            </Button>
             <Button
               danger
               disabled={selectedRows.length === 0}
@@ -778,6 +790,25 @@ export const DataBrowser: React.FC = () => {
         loading={executing}
         onCancel={() => setPendingAction(null)}
         onConfirm={handleExecutePending}
+      />
+
+      <DataImportModal
+        open={importOpen}
+        connectionId={activeConnectionId}
+        schema={activeTableSchema}
+        onCancel={() => setImportOpen(false)}
+        onImported={() => {
+          setImportOpen(false);
+          void fetchRows();
+          void refreshTables();
+          void refreshHistory();
+        }}
+      />
+
+      <EntityCodeDrawer
+        open={codeDrawerOpen}
+        schema={activeTableSchema}
+        onClose={() => setCodeDrawerOpen(false)}
       />
     </Space>
   );

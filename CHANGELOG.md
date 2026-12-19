@@ -2,6 +2,18 @@
 
 All notable changes to **QuickDB** will be documented in this file.
 
+## [1.3.0] - 2026-12-18
+
+### Added
+- **粘贴 JSON 自动反推 MySQL 建表**：在表设计器中一键粘贴接口 JSON 样例，自动驼峰转下划线并推断字段类型、金额精度、日期时间与嵌套 JSON。
+- **表结构一键生成多语言实体代码**：支持生成 TypeScript Interface、Go Struct（含 `json/db/gorm` 标签）、Java POJO（Lombok `@Data`）和 Python Pydantic v2 模型，支持一键复制或下载源码文件。
+- **JSON / CSV 批量事务导入 MySQL**：支持上传本地文件或粘贴文本、自动列映射与预览、分批事务写入（失败自动回滚）。
+- **MySQL 快速复制表 & 字段搜索**：右键一键复制表结构（`LIKE`）或复制表结构+数据；表设计器支持按字段名/注释搜索过滤。
+- **Redis 服务实时监控仪表盘**：展示版本、运行时长、已用/峰值内存、QPS、客户端连接数、缓存命中率进度条与各 DB Key 分布，支持每 5 秒自动刷新。
+- **Redis 前缀目录批处理 & 集合内部搜索**：前缀文件夹右键支持按前缀一键批量删除或批量设置 TTL（带生产环境二次确认）；Hash/List/Set/ZSet 支持内部实时搜索过滤。
+- **IDE 级多标签页工作区 & `Ctrl+K` 快捷命令面板**：支持同时打开多张 MySQL 表或多个 Redis Key 自由切换；`Ctrl+K` 模糊快搜跳转表、Key、连接、收藏命令与快捷操作。
+- **SQL / Redis 常用命令收藏夹**：内置常用排查语句模板，支持自定义保存、检索与一键填入控制台。
+
 ## [1.2.0] - 2026-12-18
 
 ### Added

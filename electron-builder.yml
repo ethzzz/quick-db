@@ -2,6 +2,7 @@ appId: com.quickdb.desktop
 productName: QuickDB
 copyright: Copyright © 2026 QuickDB
 asar: true
+npmRebuild: false
 compression: normal
 directories:
   buildResources: build

@@ -4,10 +4,23 @@ All notable changes to **QuickDB** will be documented in this file.
 
 ## [1.4.0] - 2026-12-19
 
+本版本正式引入 **PostgreSQL 全功能支持** 与 **MySQL / PostgreSQL / Redis 通用 SSH 隧道跳板机连接**，并完善了 GitHub Release 自动化发布说明与 SHA-256 完整性校验体系。
+
 ### Added
-- **SSH 隧道连接支持（MySQL / PostgreSQL / Redis 通用）**：支持通过跳板机建立本地加密端口转发，提供**密码认证**与**私钥文件 + Passphrase 认证**两种方式，SSH 密码与私钥口令同样使用 Windows DPAPI 加密保存。
-- **PostgreSQL 数据源全功能支持**：基于 `pg` 驱动实现独立 `PostgresAdapter`，支持可视化建表/改表（自动生成 `BIGSERIAL`、`COMMENT ON`、`CREATE INDEX`、PG `ALTER TABLE` 差异）、智能批量造测试数据（支持 `UUID`、`JSONB`、`BOOLEAN`、`TIMESTAMPTZ`）、表单化 CRUD（无主键表自动通过 `ctid` 精准修改/删除）、JSON/CSV 批量导入导出、实体代码生成与 SQL 控制台。
-- **PostgreSQL 专属字段模板**：内置 `BIGSERIAL` 主键、`UUID` 主键（`gen_random_uuid()`）、`TIMESTAMPTZ` 时间戳、`JSONB` 扩展属性等一键字段预设。
+- **通用 SSH 隧道连接（MySQL / PostgreSQL / Redis）**：内置基于纯 JS `ssh2` 的本地加密端口转发管理器（`SshTunnelManager`），支持**密码认证**与**私钥文件选择 + Passphrase 认证**，无需本机额外安装命令行工具即可直连内网或线上跳板机数据库。
+- **PostgreSQL 数据源全功能支持**：基于 `pg` 驱动实现独立 `PostgresAdapter`，完整复用 QuickDB 可视化工作台——支持库/表/Schema 浏览、点选建表与改表、JSON 反推建表、多语言实体代码生成、智能批量造测试数据、表单化增删改查、JSON/CSV 批量导入导出以及 SQL 控制台。
+- **PostgreSQL SQL 方言引擎与专属字段模板**：支持双引号标识符、标准单引号转义、`COMMENT ON TABLE/COLUMN`、`CREATE INDEX`、PG 差异 `ALTER TABLE`、无主键表 `ctid` 精准修改/删除；新增 `BIGSERIAL` 主键、`UUID` 主键（`gen_random_uuid()`）、`TIMESTAMPTZ` 时间戳、`JSONB` 扩展属性等一键字段预设，以及 `UUID`/`JSONB`/`BOOLEAN` 智能造数推断。
+- **PostgreSQL 专属表操作与快捷片段**：支持 `CREATE TABLE ... (LIKE ... INCLUDING ALL)` 快速复制表结构/数据、PostgreSQL 专属 `pg_indexes` / `pg_stat_activity` 控制台快捷片段及独立 SQL 收藏夹分类。
+- **自动化发布说明与校验文件**：新增 `scripts/generate-release-notes.mjs` 与 `.github/release.yml`，发版时自动解析 `CHANGELOG.md` 生成结构化中文 Release Notes 及 `SHA256SUMS.txt` 校验清单。
+
+### Changed
+- **连接管理表单重构**：连接弹窗拆分为「常规连接配置」与「SSH 隧道（跳板机）」双标签页，切换 MySQL / PostgreSQL / Redis 自动填充对应默认端口与用户名。
+- **界面多引擎与隧道标识**：侧边栏连接列表、顶部面包屑与 `Ctrl+K` 全局快搜全面适配 `POSTGRES` / `PG` 及 `SSH` 隧道状态标识，操作历史支持 PostgreSQL 语句一键回填执行。
+- **CI/CD 发布流水线升级**：GitHub Actions 统一升级至 `pnpm 12` 与 `softprops/action-gh-release@v2`，并明确配置 `ssh2` 纯 JS 模式避免 Windows 打包触发本地编译依赖。
+
+### Security
+- **SSH 凭证系统级加密与脱敏导出**：SSH 登录密码与私钥 Passphrase 均接入 Windows DPAPI（Electron `safeStorage`）加密存储；导出不含密码的连接 JSON 时自动脱敏清除 SSH 密码与口令。
+- **SSH 隧道生命周期托管**：连接编辑/删除或软件退出时自动关闭对应的本地端口转发与 SSH 会话，避免僵尸端口残留。
 
 ## [1.3.0] - 2026-12-18
 

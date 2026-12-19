@@ -902,7 +902,7 @@ export const RedisKeyBrowser: React.FC = () => {
                       flexWrap: 'wrap',
                       gap: 8,
                       paddingBottom: 10,
-                      borderBottom: '1px solid #eef2f6',
+                      borderBottom: '1px solid var(--border-subtle)',
                     }}
                   >
                     <Space size={6} wrap style={{ minWidth: 0 }}>

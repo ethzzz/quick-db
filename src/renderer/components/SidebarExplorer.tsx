@@ -485,7 +485,7 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
             marginBottom: 8,
           }}
         >
-          <Typography.Text strong style={{ fontSize: 12, color: '#475569' }}>
+          <Typography.Text strong style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
             数据源连接 ({connections.length})
           </Typography.Text>
           <Button type="primary" size="small" icon={<PlusOutlined />} onClick={onOpenNewConnection}>
@@ -537,7 +537,7 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
               alignItems: 'center',
               marginTop: 8,
               fontSize: 12,
-              color: '#64748b',
+              color: 'var(--text-muted)',
             }}
           >
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -587,7 +587,7 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
           >
             <Space size={4}>
               <DatabaseOutlined style={{ color: '#2563eb' }} />
-              <Typography.Text strong style={{ fontSize: 12, color: '#475569' }}>
+              <Typography.Text strong style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                 数据库
               </Typography.Text>
             </Space>
@@ -666,7 +666,7 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
           >
             <Space size={4}>
               <KeyOutlined style={{ color: '#ea580c' }} />
-              <Typography.Text strong style={{ fontSize: 12, color: '#475569' }}>
+              <Typography.Text strong style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                 Redis 逻辑库
               </Typography.Text>
             </Space>
@@ -860,7 +860,7 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
                           <div
                             style={{
                               fontSize: 11,
-                              color: '#64748b',
+                              color: 'var(--text-muted)',
                               paddingLeft: 18,
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',

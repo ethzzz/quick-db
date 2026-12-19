@@ -91,6 +91,76 @@ describe('schemaCodegen', () => {
     expect(py).toContain('remark: Optional[str] = Field(default=None)');
   });
 
+  it('maps PostgreSQL-specific types (BIGSERIAL, TIMESTAMPTZ, JSONB, BOOLEAN) across languages', () => {
+    const pgSchema: TableSchema = {
+      database: 'app_pg',
+      name: 'audit_event',
+      engine: 'public',
+      charset: 'UTF8',
+      comment: '审计事件',
+      columns: [
+        {
+          key: '1',
+          name: 'id',
+          type: 'BIGSERIAL',
+          nullable: false,
+          primaryKey: true,
+          autoIncrement: true,
+          unsigned: false,
+        },
+        {
+          key: '2',
+          name: 'is_ok',
+          type: 'BOOLEAN',
+          nullable: false,
+          primaryKey: false,
+          autoIncrement: false,
+          unsigned: false,
+        },
+        {
+          key: '3',
+          name: 'payload',
+          type: 'JSONB',
+          nullable: true,
+          primaryKey: false,
+          autoIncrement: false,
+          unsigned: false,
+        },
+        {
+          key: '4',
+          name: 'created_at',
+          type: 'TIMESTAMPTZ',
+          nullable: false,
+          primaryKey: false,
+          autoIncrement: false,
+          unsigned: false,
+        },
+      ],
+      indexes: [],
+    };
+
+    const ts = generateEntityCode(pgSchema, 'typescript');
+    expect(ts).toContain('isOk: boolean;');
+    expect(ts).toContain('payload?: Record<string, unknown> | null;');
+
+    const go = generateEntityCode(pgSchema, 'go');
+    expect(go).toContain('"encoding/json"');
+    expect(go).toContain('"time"');
+    expect(go).toContain('Id int64');
+    expect(go).toContain('Payload json.RawMessage');
+
+    const java = generateEntityCode(pgSchema, 'java');
+    expect(java).toContain('private Long id;');
+    expect(java).toContain('private Boolean isOk;');
+    expect(java).toContain('private LocalDateTime createdAt;');
+
+    const py = generateEntityCode(pgSchema, 'python');
+    expect(py).toContain('id: int');
+    expect(py).toContain('isOk: bool');
+    expect(py).toContain('payload: Optional[dict[str, Any]]');
+    expect(py).toContain('createdAt: datetime');
+  });
+
   it('parses RFC-4180 CSV and JSON import payloads', () => {
     const csv = '\uFEFFname,note\r\n"Alice","hello, ""world"""\r\nBob,\r\n';
     const parsedCsv = parseImportData(csv, 'csv');

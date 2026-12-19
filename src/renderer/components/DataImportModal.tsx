@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -40,6 +40,17 @@ export const DataImportModal: React.FC<DataImportModalProps> = ({
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [parseError, setParseError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+
+  // Clear stale import buffer when reopening or switching target table
+  useEffect(() => {
+    if (open) {
+      setRawText('');
+      setHeaders([]);
+      setParsedRows([]);
+      setMapping({});
+      setParseError(null);
+    }
+  }, [open, schema.database, schema.name]);
 
   const tableColNames = useMemo(() => schema.columns.map((c) => c.name), [schema]);
 

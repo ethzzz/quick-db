@@ -281,49 +281,54 @@ export function inferColumnsFromJson(
 
 function mapMySqlTypeToLang(col: ColumnDef, lang: EntityCodeLang): string {
   const t = col.type.toUpperCase();
-  const isBool = t === 'BIT' || (t === 'TINYINT' && col.length === '1');
+  const isBool = t === 'BIT' || t === 'BOOLEAN' || t === 'BOOL' || (t === 'TINYINT' && col.length === '1');
+  const isBigInt = t === 'BIGINT' || t === 'BIGSERIAL';
+  const isInt = ['INT', 'INTEGER', 'MEDIUMINT', 'SERIAL'].includes(t);
+  const isSmallInt = ['SMALLINT', 'TINYINT', 'SMALLSERIAL'].includes(t);
+  const isDecimal = ['DECIMAL', 'NUMERIC'].includes(t);
+  const isFloat = ['FLOAT', 'DOUBLE', 'DOUBLE PRECISION', 'REAL'].includes(t);
+  const isDateTime = ['DATETIME', 'TIMESTAMP', 'TIMESTAMPTZ'].includes(t);
+  const isJson = t === 'JSON' || t === 'JSONB';
 
   if (lang === 'typescript') {
     if (isBool) return 'boolean';
-    if (['TINYINT', 'SMALLINT', 'MEDIUMINT', 'INT', 'INTEGER', 'FLOAT', 'DOUBLE'].includes(t)) {
-      return 'number';
-    }
-    if (t === 'BIGINT' || t === 'DECIMAL' || t === 'NUMERIC') return 'string';
-    if (t === 'JSON') return 'Record<string, unknown>';
+    if (isInt || isSmallInt || isFloat) return 'number';
+    if (isBigInt || isDecimal) return 'string';
+    if (isJson) return 'Record<string, unknown>';
     return 'string';
   }
 
   if (lang === 'go') {
     if (isBool) return 'bool';
-    if (t === 'BIGINT') return col.unsigned ? 'uint64' : 'int64';
-    if (['INT', 'INTEGER', 'MEDIUMINT'].includes(t)) return col.unsigned ? 'uint32' : 'int32';
-    if (['SMALLINT', 'TINYINT'].includes(t)) return col.unsigned ? 'uint8' : 'int8';
-    if (['FLOAT', 'DOUBLE', 'DECIMAL', 'NUMERIC'].includes(t)) return 'float64';
-    if (['DATETIME', 'TIMESTAMP', 'DATE'].includes(t)) return 'time.Time';
-    if (t === 'JSON') return 'json.RawMessage';
+    if (isBigInt) return col.unsigned ? 'uint64' : 'int64';
+    if (isInt) return col.unsigned ? 'uint32' : 'int32';
+    if (isSmallInt) return col.unsigned ? 'uint8' : 'int8';
+    if (isFloat || isDecimal) return 'float64';
+    if (isDateTime || t === 'DATE') return 'time.Time';
+    if (isJson) return 'json.RawMessage';
     return 'string';
   }
 
   if (lang === 'java') {
     if (isBool) return 'Boolean';
-    if (t === 'BIGINT') return 'Long';
-    if (['INT', 'INTEGER', 'MEDIUMINT', 'SMALLINT', 'TINYINT'].includes(t)) return 'Integer';
-    if (['DECIMAL', 'NUMERIC'].includes(t)) return 'BigDecimal';
-    if (t === 'DOUBLE') return 'Double';
-    if (t === 'FLOAT') return 'Float';
+    if (isBigInt) return 'Long';
+    if (isInt || isSmallInt) return 'Integer';
+    if (isDecimal) return 'BigDecimal';
+    if (t === 'DOUBLE' || t === 'DOUBLE PRECISION') return 'Double';
+    if (t === 'FLOAT' || t === 'REAL') return 'Float';
     if (t === 'DATE') return 'LocalDate';
-    if (['DATETIME', 'TIMESTAMP'].includes(t)) return 'LocalDateTime';
+    if (isDateTime) return 'LocalDateTime';
     return 'String';
   }
 
   // python (Pydantic v2)
   if (isBool) return 'bool';
-  if (['TINYINT', 'SMALLINT', 'MEDIUMINT', 'INT', 'INTEGER', 'BIGINT'].includes(t)) return 'int';
-  if (['DECIMAL', 'NUMERIC'].includes(t)) return 'Decimal';
-  if (['FLOAT', 'DOUBLE'].includes(t)) return 'float';
+  if (isBigInt || isInt || isSmallInt) return 'int';
+  if (isDecimal) return 'Decimal';
+  if (isFloat) return 'float';
   if (t === 'DATE') return 'date';
-  if (['DATETIME', 'TIMESTAMP'].includes(t)) return 'datetime';
-  if (t === 'JSON') return 'dict[str, Any]';
+  if (isDateTime) return 'datetime';
+  if (isJson) return 'dict[str, Any]';
   return 'str';
 }
 
@@ -356,8 +361,10 @@ export function generateEntityCode(
   }
 
   if (lang === 'go') {
-    const needsTime = cols.some((c) => ['DATETIME', 'TIMESTAMP', 'DATE'].includes(c.type.toUpperCase()));
-    const needsJson = cols.some((c) => c.type.toUpperCase() === 'JSON');
+    const needsTime = cols.some((c) =>
+      ['DATETIME', 'TIMESTAMP', 'TIMESTAMPTZ', 'DATE'].includes(c.type.toUpperCase())
+    );
+    const needsJson = cols.some((c) => ['JSON', 'JSONB'].includes(c.type.toUpperCase()));
     const imports: string[] = [];
     if (needsJson) imports.push('\t"encoding/json"');
     if (needsTime) imports.push('\t"time"');

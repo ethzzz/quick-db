@@ -434,7 +434,7 @@ export const App: React.FC = () => {
           </span>
           <span>QuickDB</span>
           <Tag color="blue" style={{ fontWeight: 500, marginLeft: 2 }}>
-            v{appInfo?.version ?? '1.3.0'}
+            v{appInfo?.version ?? '1.4.1'}
           </Tag>
         </div>
 

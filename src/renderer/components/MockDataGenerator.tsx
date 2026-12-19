@@ -332,7 +332,7 @@ export const MockDataGenerator: React.FC = () => {
           style={{
             marginTop: 14,
             paddingTop: 12,
-            borderTop: '1px solid #eef2f6',
+            borderTop: '1px solid var(--border-subtle)',
             display: 'flex',
             alignItems: 'center',
             flexWrap: 'wrap',
@@ -447,7 +447,7 @@ export const MockDataGenerator: React.FC = () => {
                       {col?.autoIncrement && <Tag color="blue">AI</Tag>}
                     </Space>
                     {col?.comment && (
-                      <div style={{ fontSize: 11, color: '#64748b' }}>{col.comment}</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{col.comment}</div>
                     )}
                   </div>
                 );

@@ -2,6 +2,22 @@
 
 All notable changes to **QuickDB** will be documented in this file.
 
+## [1.4.1] - 2026-12-19
+
+本版本聚焦 **PostgreSQL 体验一致性、边界 Bug 修复与深色模式细节打磨**，进一步提升日常多引擎开发稳定性。
+
+### Fixed
+- **修复切换数据表时旧筛选条件导致的偶发报错**：重构 `DataBrowser` 切表状态重置流程，切换表时原子清空分页、排序与筛选条件，避免用上一张表的列名查询新表。
+- **修复 PostgreSQL 实体代码生成类型映射**：补齐 `BIGSERIAL / SERIAL / SMALLSERIAL / BOOLEAN / TIMESTAMPTZ / JSONB / REAL / DOUBLE PRECISION` 在 TypeScript、Go、Java、Python 下的准确类型与依赖导入。
+- **修复表设计器搜索字段时调整顺序错位**：改为按字段唯一 key 定位真实索引，搜索过滤状态下自动禁用上下移动按钮防止误调顺序。
+- **修复批量导入弹窗跨表数据残留**：切换数据表或重新打开 JSON/CSV 导入弹窗时自动清空上次粘贴内容与列映射。
+- **修复 PostgreSQL `SERIAL` 字段造数推断**：无显式自增标记的 `SERIAL / BIGSERIAL` 列默认自动跳过生成，避免主键冲突。
+
+### Changed
+- **PostgreSQL 建表设计器原生适配**：连接 PostgreSQL 时自动隐藏 MySQL 专属的存储引擎、字符集与无符号复选框，套用内置表模板时自动转换为 `BIGSERIAL / SMALLINT / TIMESTAMPTZ / NUMERIC` 等 PG 原生类型。
+- **表单交互与校验体验提升**：数据浏览新增 PostgreSQL `BOOLEAN` 下拉选择控件与空表快捷新增/造数引导；连接弹窗校验失败时自动切换到出错的常规或 SSH 标签页。
+- **深色主题视觉细节统一**：清理筛选栏、造数面板、Key 详情分隔线及侧边栏多处硬编码浅色边框与文字色，全面统一至主题 CSS 变量。
+
 ## [1.4.0] - 2026-12-19
 
 本版本正式引入 **PostgreSQL 全功能支持** 与 **MySQL / PostgreSQL / Redis 通用 SSH 隧道跳板机连接**，并完善了 GitHub Release 自动化发布说明与 SHA-256 完整性校验体系。

@@ -106,6 +106,13 @@ export function registerIpcHandlers(): void {
         connections: list.map(({ id: _id, createdAt: _c, updatedAt: _u, ...rest }) => ({
           ...rest,
           password: includePasswords ? rest.password : '',
+          ssh: rest.ssh
+            ? {
+                ...rest.ssh,
+                password: includePasswords ? rest.ssh.password : '',
+                passphrase: includePasswords ? rest.ssh.passphrase : '',
+              }
+            : undefined,
         })),
       };
       fs.writeFileSync(saveRes.filePath, JSON.stringify(payload, null, 2), 'utf8');
@@ -146,7 +153,12 @@ export function registerIpcHandlers(): void {
           continue;
         }
         const rec = item as Partial<ConnectionInput>;
-        if (!rec.name || !rec.host || !rec.port || (rec.type !== 'mysql' && rec.type !== 'redis')) {
+        if (
+          !rec.name ||
+          !rec.host ||
+          !rec.port ||
+          (rec.type !== 'mysql' && rec.type !== 'redis' && rec.type !== 'postgres')
+        ) {
           skipped += 1;
           continue;
         }
@@ -169,6 +181,7 @@ export function registerIpcHandlers(): void {
           allowPublicKeyRetrieval: Boolean(rec.allowPublicKeyRetrieval),
           connectTimeout: rec.connectTimeout ?? 8000,
           redisDb: rec.redisDb ?? 0,
+          ssh: rec.ssh,
         });
         existingKeys.add(sig);
         imported += 1;
@@ -213,6 +226,25 @@ export function registerIpcHandlers(): void {
     try {
       await shell.openPath(app.getPath('userData'));
       return ok({ opened: true });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('system:pickPrivateKeyFile', async () => {
+    try {
+      const res = await dialog.showOpenDialog({
+        title: '选择 SSH 私钥文件',
+        properties: ['openFile', 'showHiddenFiles'],
+        filters: [
+          { name: 'SSH 私钥文件', extensions: ['pem', 'key', 'ppk', 'pub', '*'] },
+          { name: '所有文件', extensions: ['*'] },
+        ],
+      });
+      if (res.canceled || res.filePaths.length === 0) {
+        return ok({ canceled: true });
+      }
+      return ok({ canceled: false, filePath: res.filePaths[0] });
     } catch (err) {
       return fail(err);
     }
@@ -273,7 +305,11 @@ export function registerIpcHandlers(): void {
     ) => {
       const started = Date.now();
       const profile = connectionStore.getById(payload.connectionId);
-      const sql = `CREATE DATABASE ${quoteId(payload.name)} CHARACTER SET ${payload.charset} COLLATE ${payload.collation};`;
+      const dialect = profile?.type === 'postgres' ? 'postgres' : 'mysql';
+      const sql =
+        dialect === 'postgres'
+          ? `CREATE DATABASE ${quoteId(payload.name, 'postgres')} WITH ENCODING '${payload.charset === 'utf8mb4' ? 'UTF8' : payload.charset}';`
+          : `CREATE DATABASE ${quoteId(payload.name, 'mysql')} CHARACTER SET ${payload.charset} COLLATE ${payload.collation};`;
       try {
         if (!profile) throw new Error('找不到对应的数据库连接配置');
         const adapter = adapterRegistry.get(profile.type);
@@ -292,7 +328,7 @@ export function registerIpcHandlers(): void {
           category: 'CREATE_DATABASE',
           summary: `新建数据库 ${payload.name}`,
           sql,
-          rollbackHint: `DROP DATABASE IF EXISTS ${quoteId(payload.name)};`,
+          rollbackHint: `DROP DATABASE IF EXISTS ${quoteId(payload.name, dialect)};`,
           status: 'success',
           affectedRows: res.affectedRows,
           durationMs: res.durationMs,

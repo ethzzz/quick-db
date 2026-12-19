@@ -25,6 +25,7 @@ import { SnippetsDrawer } from './SnippetsDrawer';
 
 export const SqlConsole: React.FC = () => {
   const {
+    connections,
     activeConnectionId,
     activeDatabase,
     activeTable,
@@ -35,7 +36,10 @@ export const SqlConsole: React.FC = () => {
     bumpDataRefresh,
   } = useAppStore();
 
-  const [sql, setSql] = useState('SELECT NOW() AS server_time, VERSION() AS mysql_version;');
+  const activeConn = connections.find((c) => c.id === activeConnectionId);
+  const dialect = activeConn?.type === 'postgres' ? 'postgres' : 'mysql';
+
+  const [sql, setSql] = useState('SELECT NOW() AS server_time, VERSION() AS db_version;');
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<ExecuteSqlResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -110,7 +114,11 @@ export const SqlConsole: React.FC = () => {
   };
 
   const fullTable =
-    activeDatabase && activeTable ? qualifyTable(activeDatabase, activeTable) : '`your_table`';
+    activeDatabase && activeTable
+      ? qualifyTable(activeDatabase, activeTable, dialect)
+      : dialect === 'postgres'
+        ? '"your_table"'
+        : '`your_table`';
 
   return (
     <Space direction="vertical" style={{ width: '100%' }} size={12}>
@@ -135,18 +143,41 @@ export const SqlConsole: React.FC = () => {
             >
               查前 100 条
             </Button>
-            <Button
-              size="small"
-              onClick={() => applySnippet(`SHOW CREATE TABLE ${fullTable};`)}
-            >
-              查看建表语句
-            </Button>
-            <Button
-              size="small"
-              onClick={() => applySnippet(`SHOW INDEX FROM ${fullTable};`)}
-            >
-              查看索引
-            </Button>
+            {dialect === 'mysql' ? (
+              <>
+                <Button
+                  size="small"
+                  onClick={() => applySnippet(`SHOW CREATE TABLE ${fullTable};`)}
+                >
+                  查看建表语句
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() => applySnippet(`SHOW INDEX FROM ${fullTable};`)}
+                >
+                  查看索引
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  size="small"
+                  onClick={() =>
+                    applySnippet(
+                      `SELECT schemaname, tablename, indexname, indexdef FROM pg_indexes WHERE schemaname = 'public';`
+                    )
+                  }
+                >
+                  查看索引
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() => applySnippet(`SELECT pid, state, query FROM pg_stat_activity LIMIT 20;`)}
+                >
+                  活跃会话
+                </Button>
+              </>
+            )}
           </Space>
 
           <Space>
@@ -246,7 +277,7 @@ export const SqlConsole: React.FC = () => {
 
       <SnippetsDrawer
         open={snippetsOpen}
-        engine="mysql"
+        engine={dialect}
         initialContent={sql}
         onClose={() => setSnippetsOpen(false)}
         onApply={(content) => setSql(content)}

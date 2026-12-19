@@ -159,9 +159,10 @@ export const App: React.FC = () => {
               <Tag color="blue" icon={<ThunderboltOutlined />}>
                 点选表单式多数据源开发工作台
               </Tag>
-              <Tag color="geekblue">MySQL 完整支持</Tag>
-              <Tag color="volcano">Redis 完整支持</Tag>
-              <Tag color="green">100% 本地安全加密</Tag>
+              <Tag color="geekblue">MySQL</Tag>
+              <Tag color="purple">PostgreSQL</Tag>
+              <Tag color="volcano">Redis</Tag>
+              <Tag color="green">SSH 隧道 + 本地加密</Tag>
             </Space>
             <Typography.Title level={3} style={{ margin: 0 }}>
               欢迎使用 QuickDB
@@ -172,7 +173,7 @@ export const App: React.FC = () => {
             </Typography.Paragraph>
             <Space wrap>
               <Button type="primary" size="large" icon={<PlusOutlined />} onClick={handleOpenNewConn}>
-                新建 MySQL / Redis 连接 (Ctrl+N)
+                新建 MySQL / PostgreSQL / Redis 连接 (Ctrl+N)
               </Button>
               <Button size="large" icon={<SearchOutlined />} onClick={() => setPaletteOpen(true)}>
                 快捷命令面板 (Ctrl+K)
@@ -186,8 +187,8 @@ export const App: React.FC = () => {
 
         <Row gutter={[14, 14]}>
           <Col xs={24} md={8}>
-            <Card size="small" title="1. MySQL 效率包" style={{ height: '100%', borderRadius: 10 }}>
-              粘贴 JSON 自动反推建表、一键生成 Java/Go/TS/Python 实体代码、CSV/JSON 批量导入导出、智能造数与差异改表。
+            <Card size="small" title="1. MySQL / PostgreSQL 效率包" style={{ height: '100%', borderRadius: 10 }}>
+              支持双引擎点选建表/改表、JSON 反推建表、一键生成 Java/Go/TS/Python 实体代码、批量造数与 CSV/JSON 导入。
             </Card>
           </Col>
           <Col xs={24} md={8}>
@@ -441,15 +442,29 @@ export const App: React.FC = () => {
         <Space size={8} style={{ flex: 1, justifyContent: 'center', minWidth: 0 }}>
           {activeConn ? (
             <>
-              <Tag color={activeConn.type === 'mysql' ? 'geekblue' : 'volcano'} style={{ margin: 0 }}>
-                {activeConn.type.toUpperCase()}
+              <Tag
+                color={
+                  activeConn.type === 'mysql'
+                    ? 'geekblue'
+                    : activeConn.type === 'postgres'
+                      ? 'purple'
+                      : 'volcano'
+                }
+                style={{ margin: 0 }}
+              >
+                {activeConn.type === 'postgres' ? 'POSTGRES' : activeConn.type.toUpperCase()}
               </Tag>
+              {activeConn.ssh?.enabled && (
+                <Tag color="green" style={{ margin: 0 }}>
+                  SSH
+                </Tag>
+              )}
               <Tag color={ENV_COLOR[activeConn.env]} style={{ margin: 0 }}>
                 {activeConn.env.toUpperCase()}
               </Tag>
               <Typography.Text strong>{activeConn.name}</Typography.Text>
 
-              {activeConn.type === 'mysql' && activeDatabase && (
+              {(activeConn.type === 'mysql' || activeConn.type === 'postgres') && activeDatabase && (
                 <>
                   <Typography.Text type="secondary">/</Typography.Text>
                   <Tag color="geekblue" style={{ margin: 0 }}>
@@ -457,7 +472,7 @@ export const App: React.FC = () => {
                   </Tag>
                 </>
               )}
-              {activeConn.type === 'mysql' && activeTable && (
+              {(activeConn.type === 'mysql' || activeConn.type === 'postgres') && activeTable && (
                 <>
                   <Typography.Text type="secondary">/</Typography.Text>
                   <Typography.Text strong style={{ color: 'var(--accent)' }}>
@@ -510,7 +525,7 @@ export const App: React.FC = () => {
               快搜 Ctrl+K
             </Button>
           </Tooltip>
-          {activeConn?.type === 'mysql' && activeDatabase && (
+          {(activeConn?.type === 'mysql' || activeConn?.type === 'postgres') && activeDatabase && (
             <Button
               type="primary"
               ghost
@@ -574,7 +589,7 @@ export const App: React.FC = () => {
             ) : (
               renderWelcome()
             )
-          ) : activeConn.type === 'mysql' ? (
+          ) : activeConn.type === 'mysql' || activeConn.type === 'postgres' ? (
             renderMySqlWorkspace()
           ) : (
             renderRedisWorkspace()

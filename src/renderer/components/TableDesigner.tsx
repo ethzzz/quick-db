@@ -34,12 +34,15 @@ import type {
   ColumnDef,
   IndexDef,
   IndexType,
+  SqlDialect,
   TableSchema,
 } from '@shared/types';
 import {
   COLUMN_PRESETS,
   MYSQL_COMMON_TYPES,
   MYSQL_TYPE_DEFAULT_LENGTH,
+  PG_COLUMN_PRESETS,
+  PG_COMMON_TYPES,
   TABLE_TEMPLATES,
 } from '@shared/templates';
 import { inferColumnsFromJson } from '@shared/schemaCodegen';
@@ -52,24 +55,24 @@ import { EntityCodeDrawer } from './EntityCodeDrawer';
 let localKeySeq = 1;
 const nextKey = (prefix: string) => `${prefix}_${Date.now()}_${localKeySeq++}`;
 
-function createBlankSchema(database: string): TableSchema {
+function createBlankSchema(database: string, dialect: SqlDialect): TableSchema {
   return {
     database,
     name: '',
-    engine: 'InnoDB',
-    charset: 'utf8mb4',
-    collation: 'utf8mb4_unicode_ci',
+    engine: dialect === 'postgres' ? 'public' : 'InnoDB',
+    charset: dialect === 'postgres' ? 'UTF8' : 'utf8mb4',
+    collation: dialect === 'postgres' ? '' : 'utf8mb4_unicode_ci',
     comment: '',
     columns: [
       {
         key: nextKey('col'),
         name: 'id',
-        type: 'BIGINT',
+        type: dialect === 'postgres' ? 'BIGSERIAL' : 'BIGINT',
         length: '',
         nullable: false,
         primaryKey: true,
         autoIncrement: true,
-        unsigned: true,
+        unsigned: dialect === 'mysql',
         comment: '主键ID',
       },
     ],
@@ -102,6 +105,9 @@ export const TableDesigner: React.FC = () => {
   } = useAppStore();
 
   const activeConn = connections.find((c) => c.id === activeConnectionId);
+  const dialect: SqlDialect = activeConn?.type === 'postgres' ? 'postgres' : 'mysql';
+  const activePresets = dialect === 'postgres' ? PG_COLUMN_PRESETS : COLUMN_PRESETS;
+  const activeTypeGroups = dialect === 'postgres' ? PG_COMMON_TYPES : MYSQL_COMMON_TYPES;
   const [draft, setDraft] = useState<TableSchema | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -123,26 +129,26 @@ export const TableDesigner: React.FC = () => {
       return;
     }
     if (designerMode === 'create') {
-      setDraft(createBlankSchema(activeDatabase));
+      setDraft(createBlankSchema(activeDatabase, dialect));
     } else if (activeTableSchema) {
       setDraft(cloneSchema(activeTableSchema));
     } else {
       setDraft(null);
     }
-  }, [designerMode, activeDatabase, activeTableSchema]);
+  }, [designerMode, activeDatabase, activeTableSchema, dialect]);
 
   const ddl = useMemo(() => {
     if (!draft) {
       return { sql: '', rollbackHint: '', hasChanges: false, warnings: [] };
     }
     if (designerMode === 'create') {
-      return buildCreateTableSql(draft);
+      return buildCreateTableSql(draft, dialect);
     }
     if (!activeTableSchema) {
       return { sql: '', rollbackHint: '', hasChanges: false, warnings: [] };
     }
-    return buildAlterTableSql(activeTableSchema, draft);
-  }, [draft, designerMode, activeTableSchema]);
+    return buildAlterTableSql(activeTableSchema, draft, dialect);
+  }, [draft, designerMode, activeTableSchema, dialect]);
 
   if (!activeConnectionId || !activeDatabase) {
     return (
@@ -222,7 +228,7 @@ export const TableDesigner: React.FC = () => {
   };
 
   const applyColumnPreset = (presetId: string) => {
-    const preset = COLUMN_PRESETS.find((p) => p.id === presetId);
+    const preset = activePresets.find((p) => p.id === presetId);
     if (!preset) return;
     setDraft((prev) => {
       if (!prev) return prev;
@@ -323,7 +329,7 @@ export const TableDesigner: React.FC = () => {
 
   const handleReset = () => {
     if (designerMode === 'create') {
-      setDraft(createBlankSchema(activeDatabase));
+      setDraft(createBlankSchema(activeDatabase, dialect));
     } else if (activeTableSchema) {
       setDraft(cloneSchema(activeTableSchema));
     }
@@ -555,7 +561,7 @@ export const TableDesigner: React.FC = () => {
                       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                         常用字段一键添加：
                       </Typography.Text>
-                      {COLUMN_PRESETS.map((preset) => (
+                      {activePresets.map((preset) => (
                         <Tooltip key={preset.id} title={preset.description}>
                           <Button size="small" onClick={() => applyColumnPreset(preset.id)}>
                             {preset.label}
@@ -603,7 +609,7 @@ export const TableDesigner: React.FC = () => {
                             style={{ width: '100%' }}
                             value={row.type}
                             onChange={(val) => updateColumn(row.key, { type: val })}
-                            options={MYSQL_COMMON_TYPES.map((group) => ({
+                            options={activeTypeGroups.map((group) => ({
                               label: group.group,
                               options: group.types.map((t) => ({ value: t, label: t })),
                             }))}

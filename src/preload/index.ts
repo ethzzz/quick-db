@@ -22,6 +22,7 @@ const api: QuickDbApi = {
   system: {
     getAppInfo: () => ipcRenderer.invoke('system:getAppInfo'),
     openDataDir: () => ipcRenderer.invoke('system:openDataDir'),
+    pickPrivateKeyFile: () => ipcRenderer.invoke('system:pickPrivateKeyFile'),
   },
   updater: {
     check: () => ipcRenderer.invoke('updater:check'),

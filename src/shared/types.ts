@@ -1,6 +1,22 @@
 export type DataSourceType = 'mysql' | 'redis' | 'postgres';
 
+export type SqlDialect = 'mysql' | 'postgres';
+
 export type EnvironmentTag = 'local' | 'dev' | 'test' | 'staging' | 'prod';
+
+export type SshAuthType = 'password' | 'privateKey';
+
+export interface SshConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  username: string;
+  authType: SshAuthType;
+  password?: string;
+  privateKeyPath?: string;
+  privateKey?: string;
+  passphrase?: string;
+}
 
 export interface ConnectionProfile {
   id: string;
@@ -17,6 +33,7 @@ export interface ConnectionProfile {
   allowPublicKeyRetrieval?: boolean;
   connectTimeout?: number;
   redisDb?: number;
+  ssh?: SshConfig;
   createdAt: string;
   updatedAt: string;
 }
@@ -36,6 +53,7 @@ export interface ConnectionInput {
   allowPublicKeyRetrieval?: boolean;
   connectTimeout?: number;
   redisDb?: number;
+  ssh?: SshConfig;
 }
 
 export interface AdapterCapability {
@@ -365,7 +383,7 @@ export interface BatchImportRowsResult {
 export interface SnippetItem {
   id: string;
   title: string;
-  engine: 'mysql' | 'redis';
+  engine: 'mysql' | 'postgres' | 'redis';
   content: string;
   description?: string;
   createdAt: string;
@@ -374,7 +392,7 @@ export interface SnippetItem {
 export interface SnippetInput {
   id?: string;
   title: string;
-  engine: 'mysql' | 'redis';
+  engine: 'mysql' | 'postgres' | 'redis';
   content: string;
   description?: string;
 }
@@ -476,6 +494,7 @@ export interface QuickDbApi {
   system: {
     getAppInfo: () => Promise<IpcResponse<AppInfo>>;
     openDataDir: () => Promise<IpcResponse<{ opened: boolean }>>;
+    pickPrivateKeyFile: () => Promise<IpcResponse<{ canceled?: boolean; filePath?: string }>>;
   };
   updater: {
     check: () => Promise<IpcResponse<UpdaterStatus>>;

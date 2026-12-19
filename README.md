@@ -3,9 +3,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6.svg)](#安装与使用)
 [![MySQL](https://img.shields.io/badge/MySQL-5.7%20%2F%208.0-4479A1.svg)](#核心特性)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-12%20~%2017-336791.svg)](#核心特性)
 [![Redis](https://img.shields.io/badge/Redis-5%20%2F%206%20%2F%207-DC382D.svg)](#核心特性)
 
-**QuickDB** 是一款面向后端开发者的开源 Windows 桌面端**点选表单式**数据库快捷工作台（Electron + React + TypeScript + Ant Design 5）。
+**QuickDB** 是一款面向后端开发者的开源 Windows 桌面端**点选表单式**多数据源快捷工作台（Electron + React + TypeScript + Ant Design 5），完整支持 **MySQL / PostgreSQL / Redis** 与 **SSH 隧道跳板机**连接。
 告别手写繁琐 DDL、Navicat 多层弹窗与命令行造数：所有建表、改表、批量造测试数据与增删改查均可**点点点表单提交**，提交前实时预览完整 SQL / Redis 命令与回滚参考。
 
 ---

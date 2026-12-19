@@ -1,4 +1,4 @@
-import type { ColumnDef, RedisKeySummary } from './types';
+import type { ColumnDef, RedisKeySummary, SqlDialect } from './types';
 import { formatSqlLiteral, qualifyTable, quoteId } from './sqlBuilder';
 
 function escapeCsvCell(value: unknown): string {
@@ -27,14 +27,15 @@ export function buildInsertSqlExport(
   database: string,
   table: string,
   columns: ColumnDef[],
-  rows: Record<string, unknown>[]
+  rows: Record<string, unknown>[],
+  dialect: SqlDialect = 'mysql'
 ): string {
   if (rows.length === 0) return `-- 表 ${database}.${table} 当前页无数据`;
-  const fullTable = qualifyTable(database, table);
-  const colNames = columns.map((c) => quoteId(c.name)).join(', ');
+  const fullTable = qualifyTable(database, table, dialect);
+  const colNames = columns.map((c) => quoteId(c.name, dialect)).join(', ');
   const header = `-- QuickDB Data Export: ${database}.${table} (${rows.length} rows)\n`;
   const stmts = rows.map((row) => {
-    const vals = columns.map((c) => formatSqlLiteral(row[c.name], c.type)).join(', ');
+    const vals = columns.map((c) => formatSqlLiteral(row[c.name], c.type, dialect)).join(', ');
     return `INSERT INTO ${fullTable} (${colNames}) VALUES (${vals});`;
   });
   return `${header}${stmts.join('\n')}\n`;

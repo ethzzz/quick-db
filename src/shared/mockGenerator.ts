@@ -1,4 +1,4 @@
-import type { ColumnDef, MockFieldRule } from './types';
+import type { ColumnDef, MockFieldRule, SqlDialect } from './types';
 import { formatSqlLiteral, qualifyTable, quoteId } from './sqlBuilder';
 
 const CN_SURNAMES = [
@@ -104,19 +104,27 @@ export function inferMockRule(col: ColumnDef): MockFieldRule {
     return { ...baseRule, ruleType: 'enum_pick', options: opts.length > 0 ? opts : ['A', 'B', 'C'] };
   }
 
-  if (upperType === 'JSON') {
+  if (upperType === 'JSON' || upperType === 'JSONB') {
     return { ...baseRule, ruleType: 'json_object' };
+  }
+
+  if (upperType === 'UUID') {
+    return { ...baseRule, ruleType: 'uuid' };
+  }
+
+  if (upperType === 'BOOLEAN' || upperType === 'BOOL') {
+    return { ...baseRule, ruleType: 'boolean_int' };
   }
 
   if (upperType === 'DATE') {
     return { ...baseRule, ruleType: 'date_range', startDate: '2025-01-01', endDate: '2026-12-31' };
   }
 
-  if (upperType === 'DATETIME' || upperType === 'TIMESTAMP') {
+  if (upperType === 'DATETIME' || upperType === 'TIMESTAMP' || upperType === 'TIMESTAMPTZ') {
     return { ...baseRule, ruleType: 'datetime_range', startDate: '2026-01-01', endDate: '2026-12-31' };
   }
 
-  if (['DECIMAL', 'FLOAT', 'DOUBLE', 'NUMERIC'].includes(upperType)) {
+  if (['DECIMAL', 'FLOAT', 'DOUBLE', 'DOUBLE PRECISION', 'REAL', 'NUMERIC'].includes(upperType)) {
     const decimals = col.length?.includes(',') ? Number(col.length.split(',')[1]) || 2 : 2;
     return { ...baseRule, ruleType: 'decimal_range', min: 10, max: 9999, decimals };
   }
@@ -285,21 +293,23 @@ export function buildBatchInsertSqlChunks(
   table: string,
   columns: ColumnDef[],
   rows: Record<string, unknown>[],
-  chunkSize = 200
+  chunkSize = 200,
+  dialect: SqlDialect = 'mysql'
 ): string[] {
   if (rows.length === 0) return [];
   const colNames = Object.keys(rows[0]);
   if (colNames.length === 0) return [];
 
   const typeMap = Object.fromEntries(columns.map((c) => [c.name, c.type]));
-  const fullTable = qualifyTable(database, table);
-  const colHeader = colNames.map(quoteId).join(', ');
+  const fullTable = qualifyTable(database, table, dialect);
+  const colHeader = colNames.map((n) => quoteId(n, dialect)).join(', ');
 
   const statements: string[] = [];
   for (let offset = 0; offset < rows.length; offset += chunkSize) {
     const slice = rows.slice(offset, offset + chunkSize);
     const valuesRows = slice.map(
-      (row) => `(${colNames.map((name) => formatSqlLiteral(row[name], typeMap[name])).join(', ')})`
+      (row) =>
+        `(${colNames.map((name) => formatSqlLiteral(row[name], typeMap[name], dialect)).join(', ')})`
     );
     statements.push(`INSERT INTO ${fullTable} (${colHeader})\nVALUES\n  ${valuesRows.join(',\n  ')};`);
   }

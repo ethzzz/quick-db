@@ -49,6 +49,7 @@ export const MockDataGenerator: React.FC = () => {
   } = useAppStore();
 
   const activeConn = connections.find((c) => c.id === activeConnectionId);
+  const dialect = activeConn?.type === 'postgres' ? 'postgres' : 'mysql';
   const [rules, setRules] = useState<MockFieldRule[]>([]);
   const [rowCount, setRowCount] = useState<number>(50);
   const [chunkSize, setChunkSize] = useState<number>(200);
@@ -84,10 +85,11 @@ export const MockDataGenerator: React.FC = () => {
         activeTable,
         activeTableSchema.columns,
         previewRows.slice(0, 3),
-        3
+        3,
+        dialect
       )[0] ?? '';
     return `${sql}\n\n-- 实际执行将按上述规则实时生成 ${rowCount} 条数据，按每批 ${chunkSize} 条在单个事务内写入（失败自动回滚）。`;
-  }, [activeDatabase, activeTable, activeTableSchema, previewRows, rowCount, chunkSize]);
+  }, [activeDatabase, activeTable, activeTableSchema, previewRows, rowCount, chunkSize, dialect]);
 
   if (!activeConnectionId || !activeDatabase || !activeTable || !activeTableSchema) {
     return (

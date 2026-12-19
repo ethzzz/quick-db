@@ -23,6 +23,7 @@ const api: QuickDbApi = {
     getAppInfo: () => ipcRenderer.invoke('system:getAppInfo'),
     openDataDir: () => ipcRenderer.invoke('system:openDataDir'),
     pickPrivateKeyFile: () => ipcRenderer.invoke('system:pickPrivateKeyFile'),
+    saveTextFile: (req) => ipcRenderer.invoke('system:saveTextFile', req),
   },
   updater: {
     check: () => ipcRenderer.invoke('updater:check'),
@@ -43,6 +44,9 @@ const api: QuickDbApi = {
       ipcRenderer.invoke('mysql:listTables', connectionId, database),
     getTableSchema: (connectionId, database, table) =>
       ipcRenderer.invoke('mysql:getTableSchema', connectionId, database, table),
+    getDatabaseSchemas: (connectionId, database, tables) =>
+      ipcRenderer.invoke('mysql:getDatabaseSchemas', connectionId, database, tables),
+    exportSqlDump: (req) => ipcRenderer.invoke('mysql:exportSqlDump', req),
     queryRows: (req) => ipcRenderer.invoke('mysql:queryRows', req),
     executeSql: (req) => ipcRenderer.invoke('mysql:executeSql', req),
     batchMockInsert: (req) => ipcRenderer.invoke('mysql:batchMockInsert', req),

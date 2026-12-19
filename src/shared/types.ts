@@ -245,7 +245,10 @@ export type OperationCategory =
   | 'REDIS_PREFIX_OP'
   | 'REDIS_CMD'
   | 'BATCH_IMPORT'
-  | 'CLONE_TABLE';
+  | 'CLONE_TABLE'
+  | 'SCHEMA_SYNC'
+  | 'SQL_BACKUP'
+  | 'BATCH_UPDATE';
 
 export type RedisKeyType = 'string' | 'hash' | 'list' | 'set' | 'zset' | 'stream' | 'other';
 
@@ -364,6 +367,37 @@ export interface RedisServerStats {
   keyspaceMisses: number;
   hitRatePercent: number;
   dbs: RedisDbInfo[];
+}
+
+export interface SqlDumpRequest {
+  connectionId: string;
+  database: string;
+  tables: string[];
+  includeDrop: boolean;
+  includeDdl: boolean;
+  includeData: boolean;
+  maxRowsPerTable?: number;
+}
+
+export interface SqlDumpResult {
+  canceled?: boolean;
+  filePath?: string;
+  tableCount?: number;
+  rowCount?: number;
+  durationMs?: number;
+}
+
+export interface SaveTextFileRequest {
+  title: string;
+  defaultName: string;
+  content: string;
+  filterName: string;
+  extensions: string[];
+}
+
+export interface SaveTextFileResult {
+  canceled?: boolean;
+  filePath?: string;
 }
 
 export interface BatchImportRowsRequest {
@@ -495,6 +529,7 @@ export interface QuickDbApi {
     getAppInfo: () => Promise<IpcResponse<AppInfo>>;
     openDataDir: () => Promise<IpcResponse<{ opened: boolean }>>;
     pickPrivateKeyFile: () => Promise<IpcResponse<{ canceled?: boolean; filePath?: string }>>;
+    saveTextFile: (req: SaveTextFileRequest) => Promise<IpcResponse<SaveTextFileResult>>;
   };
   updater: {
     check: () => Promise<IpcResponse<UpdaterStatus>>;
@@ -516,6 +551,12 @@ export interface QuickDbApi {
       database: string,
       table: string
     ) => Promise<IpcResponse<TableSchema>>;
+    getDatabaseSchemas: (
+      connectionId: string,
+      database: string,
+      tables?: string[]
+    ) => Promise<IpcResponse<TableSchema[]>>;
+    exportSqlDump: (req: SqlDumpRequest) => Promise<IpcResponse<SqlDumpResult>>;
     queryRows: (req: QueryRowsRequest) => Promise<IpcResponse<QueryRowsResult>>;
     executeSql: (req: ExecuteSqlRequest) => Promise<IpcResponse<ExecuteSqlResult>>;
     batchMockInsert: (req: BatchMockInsertRequest) => Promise<IpcResponse<BatchMockInsertResult>>;

@@ -8,6 +8,7 @@ import {
   Form,
   Input,
   InputNumber,
+  Modal,
   Select,
   Space,
   Table,
@@ -17,6 +18,7 @@ import {
   message,
 } from 'antd';
 import {
+  CheckOutlined,
   CodeOutlined,
   CopyOutlined,
   DeleteOutlined,
@@ -26,6 +28,7 @@ import {
   FilterOutlined,
   PlusOutlined,
   ReloadOutlined,
+  RollbackOutlined,
   SearchOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
@@ -36,6 +39,7 @@ import {
   buildJsonExport,
 } from '@shared/exportHelpers';
 import {
+  buildBatchUpdateColumnSql,
   buildDeleteRowsSql,
   buildInsertRowSql,
   buildUpdateRowSql,
@@ -115,13 +119,25 @@ export const DataBrowser: React.FC = () => {
     title: string;
     sql: string;
     rollbackHint?: string;
-    category: 'INSERT_ROW' | 'UPDATE_ROW' | 'DELETE_ROWS';
+    category: 'INSERT_ROW' | 'UPDATE_ROW' | 'DELETE_ROWS' | 'BATCH_UPDATE';
     summary: string;
     danger?: boolean;
+    clearInlineEdits?: boolean;
   } | null>(null);
   const [executing, setExecuting] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
+
+  // Double-click inline cell edit state: rowKey -> { colName: newValue }
+  const [editingCell, setEditingCell] = useState<{ rowKey: string; colName: string } | null>(null);
+  const [editingDraftValue, setEditingDraftValue] = useState<string>('');
+  const [inlineEdits, setInlineEdits] = useState<Record<string, Record<string, unknown>>>({});
+
+  // Batch column update modal state
+  const [batchColModalOpen, setBatchColModalOpen] = useState(false);
+  const [batchColName, setBatchColName] = useState<string>('');
+  const [batchColValue, setBatchColValue] = useState<string>('');
+  const [batchColSetNull, setBatchColSetNull] = useState(false);
 
   const prevTableCtxRef = useRef<string>('');
 
@@ -162,6 +178,8 @@ export const DataBrowser: React.FC = () => {
         setLastQuerySql(res.sql);
         setDurationMs(res.durationMs);
         setSelectedRowKeys([]);
+        setInlineEdits({});
+        setEditingCell(null);
       } catch (err) {
         message.error(err instanceof Error ? err.message : '加载表数据失败');
       } finally {
@@ -380,8 +398,13 @@ export const DataBrowser: React.FC = () => {
         })
       );
       message.success('操作执行成功');
+      if (pendingAction.clearInlineEdits) {
+        setInlineEdits({});
+        setEditingCell(null);
+      }
       setPendingAction(null);
       setDrawerOpen(false);
+      setBatchColModalOpen(false);
       await fetchRows();
       await refreshTables();
       await refreshHistory();
@@ -390,6 +413,119 @@ export const DataBrowser: React.FC = () => {
     } finally {
       setExecuting(false);
     }
+  };
+
+  const inlineEditCellCount = Object.values(inlineEdits).reduce(
+    (sum, cols) => sum + Object.keys(cols).length,
+    0
+  );
+
+  const startInlineEdit = (rowKey: string, colName: string, currentVal: unknown) => {
+    setEditingCell({ rowKey, colName });
+    if (currentVal === null || currentVal === undefined) {
+      setEditingDraftValue('');
+    } else if (typeof currentVal === 'object') {
+      setEditingDraftValue(JSON.stringify(currentVal));
+    } else {
+      setEditingDraftValue(String(currentVal));
+    }
+  };
+
+  const commitInlineDraft = (rowKey: string, colName: string, originalVal: unknown) => {
+    setEditingCell(null);
+    const origStr =
+      originalVal === null || originalVal === undefined
+        ? ''
+        : typeof originalVal === 'object'
+          ? JSON.stringify(originalVal)
+          : String(originalVal);
+    if (editingDraftValue === origStr) {
+      setInlineEdits((prev) => {
+        const rowMap = { ...(prev[rowKey] ?? {}) };
+        delete rowMap[colName];
+        if (Object.keys(rowMap).length === 0) {
+          const next = { ...prev };
+          delete next[rowKey];
+          return next;
+        }
+        return { ...prev, [rowKey]: rowMap };
+      });
+      return;
+    }
+    const meta = activeTableSchema.columns.find((c) => c.name === colName);
+    const nextVal = editingDraftValue === '' && meta?.nullable ? null : editingDraftValue;
+    setInlineEdits((prev) => ({
+      ...prev,
+      [rowKey]: {
+        ...(prev[rowKey] ?? {}),
+        [colName]: nextVal,
+      },
+    }));
+  };
+
+  const handlePrepareInlineSubmit = () => {
+    const sqlList: string[] = [];
+    const rollbackList: string[] = [];
+    rows.forEach((row, idx) => {
+      const rk = String(rowKeyFn(row, idx));
+      const patch = inlineEdits[rk];
+      if (!patch || Object.keys(patch).length === 0) return;
+      const built = buildUpdateRowSql(
+        activeDatabase,
+        activeTable,
+        row,
+        patch,
+        activeTableSchema.columns,
+        dialect
+      );
+      if (built.hasChanges) {
+        sqlList.push(built.sql);
+        if (built.rollbackHint) rollbackList.push(built.rollbackHint);
+      }
+    });
+    if (sqlList.length === 0) {
+      message.info('没有检测到需要提交的单元格修改');
+      return;
+    }
+    setPendingAction({
+      title: `确认提交 ${inlineEditCellCount} 处单元格原地修改（共 ${sqlList.length} 行）`,
+      sql: sqlList.join('\n\n'),
+      rollbackHint: rollbackList.join('\n\n'),
+      category: 'UPDATE_ROW',
+      summary: `原地编辑更新 ${activeTable} 共 ${sqlList.length} 行 (${inlineEditCellCount} 处单元格)`,
+      clearInlineEdits: true,
+    });
+  };
+
+  const openBatchColumnModal = () => {
+    const firstEditable =
+      activeTableSchema.columns.find((c) => !c.primaryKey && !c.autoIncrement) ??
+      activeTableSchema.columns[0];
+    setBatchColName(firstEditable?.name ?? '');
+    setBatchColValue('');
+    setBatchColSetNull(false);
+    setBatchColModalOpen(true);
+  };
+
+  const handlePrepareBatchColUpdate = () => {
+    if (!batchColName || selectedRows.length === 0) return;
+    const nextVal = batchColSetNull ? null : batchColValue;
+    const built = buildBatchUpdateColumnSql(
+      activeDatabase,
+      activeTable,
+      selectedRows,
+      activeTableSchema.columns,
+      batchColName,
+      nextVal,
+      dialect
+    );
+    setPendingAction({
+      title: `确认批量修改 ${selectedRows.length} 行数据的「${batchColName}」列`,
+      sql: built.sql,
+      rollbackHint: built.rollbackHint,
+      category: 'BATCH_UPDATE',
+      summary: `批量更新 ${activeTable}.${batchColName}（共 ${selectedRows.length} 行）`,
+    });
   };
 
   const renderFieldInput = (col: ColumnDef) => {
@@ -534,6 +670,13 @@ export const DataBrowser: React.FC = () => {
               生成实体代码
             </Button>
             <Button
+              disabled={selectedRows.length === 0}
+              icon={<EditOutlined />}
+              onClick={openBatchColumnModal}
+            >
+              批量改列值 ({selectedRows.length})
+            </Button>
+            <Button
               danger
               disabled={selectedRows.length === 0}
               icon={<DeleteOutlined />}
@@ -544,6 +687,26 @@ export const DataBrowser: React.FC = () => {
             <Button icon={<FilterOutlined />} onClick={addFilter}>
               添加筛选条件
             </Button>
+            {inlineEditCellCount > 0 && (
+              <>
+                <Button
+                  type="primary"
+                  icon={<CheckOutlined />}
+                  onClick={handlePrepareInlineSubmit}
+                >
+                  提交单元格改动 ({inlineEditCellCount})
+                </Button>
+                <Button
+                  icon={<RollbackOutlined />}
+                  onClick={() => {
+                    setInlineEdits({});
+                    setEditingCell(null);
+                  }}
+                >
+                  撤销
+                </Button>
+              </>
+            )}
           </Space>
 
           <Space>
@@ -717,15 +880,55 @@ export const DataBrowser: React.FC = () => {
                 sorter: true,
                 ellipsis: true,
                 width: 160,
-                render: (val: unknown) => {
-                  if (val === null || val === undefined) {
-                    return <span className="null-pill">NULL</span>;
+                render: (val: unknown, record: Record<string, unknown>, rowIdx: number) => {
+                  const rk = String(rowKeyFn(record, rowIdx));
+                  const hasEdit =
+                    inlineEdits[rk] !== undefined &&
+                    Object.prototype.hasOwnProperty.call(inlineEdits[rk], colName);
+                  const displayVal = hasEdit ? inlineEdits[rk][colName] : val;
+                  const isEditingThis =
+                    editingCell?.rowKey === rk && editingCell?.colName === colName;
+
+                  if (isEditingThis) {
+                    return (
+                      <Input
+                        autoFocus
+                        size="small"
+                        value={editingDraftValue}
+                        onChange={(e) => setEditingDraftValue(e.target.value)}
+                        onBlur={() => commitInlineDraft(rk, colName, val)}
+                        onPressEnter={() => commitInlineDraft(rk, colName, val)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.stopPropagation();
+                            setEditingCell(null);
+                          }
+                        }}
+                      />
+                    );
                   }
-                  const text = typeof val === 'object' ? JSON.stringify(val) : String(val);
+
+                  const text =
+                    displayVal === null || displayVal === undefined
+                      ? null
+                      : typeof displayVal === 'object'
+                        ? JSON.stringify(displayVal)
+                        : String(displayVal);
+
                   return (
-                    <Tooltip title={text.length > 24 ? text : undefined}>
-                      <span>{text}</span>
-                    </Tooltip>
+                    <div
+                      className={`cell-editable ${hasEdit ? 'cell-edited' : ''}`}
+                      onDoubleClick={() => startInlineEdit(rk, colName, displayVal)}
+                      title="双击原地编辑此单元格"
+                    >
+                      {text === null ? (
+                        <span className="null-pill">NULL</span>
+                      ) : (
+                        <Tooltip title={text.length > 24 ? text : undefined}>
+                          <span>{text}</span>
+                        </Tooltip>
+                      )}
+                    </div>
                   );
                 },
               };
@@ -876,6 +1079,64 @@ export const DataBrowser: React.FC = () => {
         schema={activeTableSchema}
         onClose={() => setCodeDrawerOpen(false)}
       />
+
+      {/* Batch Update Column Modal */}
+      <Modal
+        open={batchColModalOpen}
+        title={`批量修改选中 ${selectedRows.length} 行的指定列值`}
+        onCancel={() => setBatchColModalOpen(false)}
+        onOk={handlePrepareBatchColUpdate}
+        okText="预览 UPDATE SQL"
+      >
+        <Space direction="vertical" style={{ width: '100%' }} size={12}>
+          <div>
+            <Typography.Text strong style={{ display: 'block', marginBottom: 6 }}>
+              选择要批量修改的字段：
+            </Typography.Text>
+            <Select
+              style={{ width: '100%' }}
+              showSearch
+              value={batchColName}
+              onChange={(v) => {
+                setBatchColName(v);
+                setBatchColSetNull(false);
+              }}
+              options={activeTableSchema.columns.map((c) => ({
+                value: c.name,
+                label: `${c.name} (${c.type}${c.comment ? ` · ${c.comment}` : ''})`,
+              }))}
+            />
+          </div>
+
+          <div>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 6,
+              }}
+            >
+              <Typography.Text strong>目标新值：</Typography.Text>
+              {activeTableSchema.columns.find((c) => c.name === batchColName)?.nullable && (
+                <Checkbox
+                  checked={batchColSetNull}
+                  onChange={(e) => setBatchColSetNull(e.target.checked)}
+                >
+                  统一设为 NULL
+                </Checkbox>
+              )}
+            </div>
+            <Input
+              disabled={batchColSetNull}
+              placeholder="输入要批量写入的新值，例如 1 / completed"
+              value={batchColValue}
+              onChange={(e) => setBatchColValue(e.target.value)}
+              onPressEnter={handlePrepareBatchColUpdate}
+            />
+          </div>
+        </Space>
+      </Modal>
     </Space>
   );
 };

@@ -11,8 +11,12 @@ import type {
   RedisBatchMockRequest,
   RedisScanKeysRequest,
   RedisSetKeyRequest,
+  SaveTextFileRequest,
   SnippetInput,
+  SqlDumpRequest,
+  TableSchema,
 } from '@shared/types';
+import { buildTableSqlDumpBlock } from '@shared/docExporter';
 import { quoteId } from '@shared/sqlBuilder';
 import { adapterRegistry } from '@main/adapters';
 import { connectionStore } from '@main/storage/connectionStore';
@@ -250,6 +254,23 @@ export function registerIpcHandlers(): void {
     }
   });
 
+  ipcMain.handle('system:saveTextFile', async (_e, req: SaveTextFileRequest) => {
+    try {
+      const saveRes = await dialog.showSaveDialog({
+        title: req.title,
+        defaultPath: req.defaultName,
+        filters: [{ name: req.filterName, extensions: req.extensions }],
+      });
+      if (saveRes.canceled || !saveRes.filePath) {
+        return ok({ canceled: true });
+      }
+      fs.writeFileSync(saveRes.filePath, req.content, 'utf8');
+      return ok({ canceled: false, filePath: saveRes.filePath });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
   ipcMain.handle('updater:check', async () => {
     try {
       return ok(await updaterService.checkForUpdates());
@@ -378,6 +399,150 @@ export function registerIpcHandlers(): void {
       }
     }
   );
+
+  ipcMain.handle(
+    'mysql:getDatabaseSchemas',
+    async (_e, connectionId: string, database: string, tables?: string[]) => {
+      try {
+        const profile = requireProfile(connectionId);
+        const adapter = adapterRegistry.get(profile.type);
+        if (!adapter.listTables || !adapter.getTableSchema) {
+          throw new Error(`${profile.type} 暂不支持批量读取库结构`);
+        }
+        const targetNames =
+          tables && tables.length > 0
+            ? tables
+            : (await adapter.listTables(profile, database)).map((t) => t.name);
+
+        const schemas: TableSchema[] = [];
+        const concurrency = 6;
+        for (let i = 0; i < targetNames.length; i += concurrency) {
+          const slice = targetNames.slice(i, i + concurrency);
+          const batch = await Promise.all(
+            slice.map((tbl) => adapter.getTableSchema!(profile, database, tbl))
+          );
+          schemas.push(...batch);
+        }
+        return ok(schemas);
+      } catch (err) {
+        return fail(err);
+      }
+    }
+  );
+
+  ipcMain.handle('mysql:exportSqlDump', async (_e, req: SqlDumpRequest) => {
+    const started = Date.now();
+    const profile = connectionStore.getById(req.connectionId);
+    try {
+      if (!profile) throw new Error('找不到对应的数据库连接配置');
+      const adapter = adapterRegistry.get(profile.type);
+      if (!adapter.listTables || !adapter.getTableSchema || !adapter.queryRows) {
+        throw new Error(`${profile.type} 暂不支持 SQL 备份导出`);
+      }
+
+      const dialect = profile.type === 'postgres' ? 'postgres' : 'mysql';
+      const targetNames =
+        req.tables.length > 0
+          ? req.tables
+          : (await adapter.listTables(profile, req.database)).map((t) => t.name);
+
+      if (targetNames.length === 0) {
+        throw new Error('没有选择任何可导出的表');
+      }
+
+      const defaultFile =
+        targetNames.length === 1
+          ? `${req.database}_${targetNames[0]}_${new Date().toISOString().slice(0, 10)}.sql`
+          : `${req.database}_backup_${new Date().toISOString().slice(0, 10)}.sql`;
+
+      const saveRes = await dialog.showSaveDialog({
+        title: `导出 SQL 备份脚本 (${req.database})`,
+        defaultPath: defaultFile,
+        filters: [{ name: 'SQL 脚本文件', extensions: ['sql'] }],
+      });
+      if (saveRes.canceled || !saveRes.filePath) {
+        return ok({ canceled: true });
+      }
+
+      const maxRows = Math.max(1, Math.min(req.maxRowsPerTable ?? 2000, 20000));
+      const header = [
+        `-- ============================================================`,
+        `-- QuickDB SQL Backup`,
+        `-- Engine: ${dialect === 'postgres' ? 'PostgreSQL' : 'MySQL'}`,
+        `-- Database: ${req.database}`,
+        `-- Tables: ${targetNames.length}`,
+        `-- Exported At: ${new Date().toISOString()}`,
+        `-- ============================================================`,
+        dialect === 'mysql' ? 'SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS = 0;' : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const blocks: string[] = [header];
+      let totalRows = 0;
+
+      for (const tbl of targetNames) {
+        const schema = await adapter.getTableSchema(profile, req.database, tbl);
+        let rows: Record<string, unknown>[] = [];
+        if (req.includeData) {
+          let page = 1;
+          const pageSize = 500;
+          while (rows.length < maxRows) {
+            const qRes = await adapter.queryRows(profile, {
+              connectionId: req.connectionId,
+              database: req.database,
+              table: tbl,
+              page,
+              pageSize: Math.min(pageSize, maxRows - rows.length),
+            });
+            rows.push(...qRes.rows);
+            if (qRes.rows.length < pageSize || rows.length >= qRes.total) break;
+            page += 1;
+          }
+          totalRows += rows.length;
+        }
+        blocks.push(
+          buildTableSqlDumpBlock(schema, rows, {
+            includeDrop: req.includeDrop,
+            includeDdl: req.includeDdl,
+            includeData: req.includeData,
+            dialect,
+          })
+        );
+      }
+
+      if (dialect === 'mysql') {
+        blocks.push('SET FOREIGN_KEY_CHECKS = 1;');
+      }
+
+      fs.writeFileSync(saveRes.filePath, `${blocks.join('\n\n')}\n`, 'utf8');
+      const durationMs = Date.now() - started;
+
+      historyStore.append({
+        connectionId: profile.id,
+        connectionName: profile.name,
+        env: profile.env,
+        database: req.database,
+        table: targetNames.length === 1 ? targetNames[0] : `${targetNames.length} 张表`,
+        category: 'SQL_BACKUP',
+        summary: `导出 SQL 备份（${targetNames.length} 表${req.includeData ? `，${totalRows} 行数据` : '，仅结构'}）`,
+        sql: `-- Saved to ${saveRes.filePath}`,
+        status: 'success',
+        affectedRows: totalRows,
+        durationMs,
+      });
+
+      return ok({
+        canceled: false,
+        filePath: saveRes.filePath,
+        tableCount: targetNames.length,
+        rowCount: totalRows,
+        durationMs,
+      });
+    } catch (err) {
+      return fail(err);
+    }
+  });
 
   ipcMain.handle('mysql:queryRows', async (_e, req: QueryRowsRequest) => {
     try {

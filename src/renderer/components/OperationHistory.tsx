@@ -44,6 +44,9 @@ const CATEGORY_LABELS: Record<OperationCategory, { label: string; color: string 
   REDIS_CMD: { label: 'Redis 命令', color: 'magenta' },
   BATCH_IMPORT: { label: '批量导入', color: 'cyan' },
   CLONE_TABLE: { label: '复制表', color: 'blue' },
+  SCHEMA_SYNC: { label: '结构同步', color: 'geekblue' },
+  SQL_BACKUP: { label: 'SQL 备份', color: 'green' },
+  BATCH_UPDATE: { label: '批量改列', color: 'gold' },
 };
 
 const ENV_COLOR: Record<EnvironmentTag, string> = {

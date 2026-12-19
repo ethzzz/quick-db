@@ -12,11 +12,14 @@ import {
   Typography,
 } from 'antd';
 import {
+  ApartmentOutlined,
   BulbOutlined,
   CodeOutlined,
   DashboardOutlined,
   DatabaseOutlined,
+  DiffOutlined,
   ExperimentOutlined,
+  FileTextOutlined,
   HistoryOutlined,
   KeyOutlined,
   MoonOutlined,
@@ -33,9 +36,12 @@ import { SidebarExplorer } from '@renderer/components/SidebarExplorer';
 import { ConnectionModal } from '@renderer/components/ConnectionModal';
 import { SettingsModal } from '@renderer/components/SettingsModal';
 import { CommandPaletteModal } from '@renderer/components/CommandPaletteModal';
+import { DataDictionaryModal } from '@renderer/components/DataDictionaryModal';
 import { TableDesigner } from '@renderer/components/TableDesigner';
 import { MockDataGenerator } from '@renderer/components/MockDataGenerator';
 import { DataBrowser } from '@renderer/components/DataBrowser';
+import { SchemaDiffPanel } from '@renderer/components/SchemaDiffPanel';
+import { ErDiagramPanel } from '@renderer/components/ErDiagramPanel';
 import { SqlConsole } from '@renderer/components/SqlConsole';
 import { OperationHistory } from '@renderer/components/OperationHistory';
 import { RedisKeyBrowser } from '@renderer/components/RedisKeyBrowser';
@@ -56,6 +62,7 @@ export const App: React.FC = () => {
     connections,
     activeConnectionId,
     activeDatabase,
+    tables,
     activeTable,
     activeRedisDb,
     activeRedisKey,
@@ -85,6 +92,7 @@ export const App: React.FC = () => {
   const [editingConn, setEditingConn] = useState<ConnectionProfile | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [topDocExportOpen, setTopDocExportOpen] = useState(false);
 
   useEffect(() => {
     void init();
@@ -242,6 +250,24 @@ export const App: React.FC = () => {
               ),
             },
             {
+              key: 'diff',
+              label: (
+                <Space size={6}>
+                  <DiffOutlined />
+                  <span>结构对比与同步</span>
+                </Space>
+              ),
+            },
+            {
+              key: 'er',
+              label: (
+                <Space size={6}>
+                  <ApartmentOutlined />
+                  <span>ER 关系图</span>
+                </Space>
+              ),
+            },
+            {
               key: 'sql',
               label: (
                 <Space size={6}>
@@ -310,6 +336,8 @@ export const App: React.FC = () => {
         {activeTab === 'data' && <DataBrowser />}
         {activeTab === 'designer' && <TableDesigner />}
         {activeTab === 'mock' && <MockDataGenerator />}
+        {activeTab === 'diff' && <SchemaDiffPanel />}
+        {activeTab === 'er' && <ErDiagramPanel />}
         {activeTab === 'sql' && <SqlConsole />}
         {activeTab === 'history' && <OperationHistory />}
       </div>
@@ -434,7 +462,7 @@ export const App: React.FC = () => {
           </span>
           <span>QuickDB</span>
           <Tag color="blue" style={{ fontWeight: 500, marginLeft: 2 }}>
-            v{appInfo?.version ?? '1.4.1'}
+            v{appInfo?.version ?? '1.5.0'}
           </Tag>
         </div>
 
@@ -526,15 +554,24 @@ export const App: React.FC = () => {
             </Button>
           </Tooltip>
           {(activeConn?.type === 'mysql' || activeConn?.type === 'postgres') && activeDatabase && (
-            <Button
-              type="primary"
-              ghost
-              size="small"
-              icon={<PlusOutlined />}
-              onClick={openCreateTableDesigner}
-            >
-              新建表
-            </Button>
+            <>
+              <Button
+                size="small"
+                icon={<FileTextOutlined />}
+                onClick={() => setTopDocExportOpen(true)}
+              >
+                字典 / 备份
+              </Button>
+              <Button
+                type="primary"
+                ghost
+                size="small"
+                icon={<PlusOutlined />}
+                onClick={openCreateTableDesigner}
+              >
+                新建表
+              </Button>
+            </>
           )}
           {activeConn?.type === 'redis' && (
             <Button
@@ -615,6 +652,19 @@ export const App: React.FC = () => {
         onOpenNewConnection={handleOpenNewConn}
         onOpenSettings={() => setSettingsOpen(true)}
       />
+
+      {activeConnectionId &&
+        activeDatabase &&
+        (activeConn?.type === 'mysql' || activeConn?.type === 'postgres') && (
+          <DataDictionaryModal
+            open={topDocExportOpen}
+            connectionId={activeConnectionId}
+            database={activeDatabase}
+            dialect={activeConn.type === 'postgres' ? 'postgres' : 'mysql'}
+            tables={tables}
+            onClose={() => setTopDocExportOpen(false)}
+          />
+        )}
     </div>
   );
 };

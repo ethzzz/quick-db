@@ -768,3 +768,59 @@ export function buildDeleteRowsSql(
   const suffix = rows.length > 20 ? `\n-- 仅展示前 20 条回滚 INSERT，共删除 ${rows.length} 条` : '';
   return { sql, rollbackHint: `${rollbackInserts}${suffix}` };
 }
+
+export function buildBatchUpdateColumnSql(
+  database: string,
+  table: string,
+  rows: Record<string, unknown>[],
+  columns: ColumnDef[],
+  columnName: string,
+  nextValue: unknown,
+  dialect: SqlDialect = 'mysql'
+): { sql: string; rollbackHint: string } {
+  const fullTable = qualifyTable(database, table, dialect);
+  const targetCol = columns.find((c) => c.name === columnName);
+  const colType = targetCol?.type;
+  const setLiteral = formatSqlLiteral(nextValue, colType, dialect);
+  const pkCols = columns.filter((c) => c.primaryKey);
+
+  let sql: string;
+  if (pkCols.length === 1) {
+    const pk = pkCols[0];
+    const ids = rows.map((r) => formatSqlLiteral(r[pk.name], pk.type, dialect)).join(', ');
+    sql = `UPDATE ${fullTable}\nSET ${quoteId(columnName, dialect)} = ${setLiteral}\nWHERE ${quoteId(pk.name, dialect)} IN (${ids});`;
+  } else {
+    const keyCols = pkCols.length > 0 ? pkCols : columns;
+    const limitSuffix = dialect === 'mysql' ? ' LIMIT 1;' : ';';
+    sql = rows
+      .map((row) => {
+        const conds = keyCols.map((c) => {
+          const val = row[c.name];
+          return val === null || val === undefined
+            ? `${quoteId(c.name, dialect)} IS NULL`
+            : `${quoteId(c.name, dialect)} = ${formatSqlLiteral(val, c.type, dialect)}`;
+        });
+        if (dialect === 'postgres' && pkCols.length === 0) {
+          return `UPDATE ${fullTable} SET ${quoteId(columnName, dialect)} = ${setLiteral} WHERE ctid = (SELECT ctid FROM ${fullTable} WHERE ${conds.join(' AND ')} LIMIT 1);`;
+        }
+        return `UPDATE ${fullTable} SET ${quoteId(columnName, dialect)} = ${setLiteral} WHERE ${conds.join(' AND ')}${limitSuffix}`;
+      })
+      .join('\n');
+  }
+
+  const keyCols = pkCols.length > 0 ? pkCols : columns;
+  const limitSuffix = dialect === 'mysql' ? ' LIMIT 1;' : ';';
+  const rollbackLines = rows.slice(0, 20).map((row) => {
+    const origLit = formatSqlLiteral(row[columnName], colType, dialect);
+    const conds = keyCols.map((c) => {
+      const val = c.name === columnName ? nextValue : row[c.name];
+      return val === null || val === undefined
+        ? `${quoteId(c.name, dialect)} IS NULL`
+        : `${quoteId(c.name, dialect)} = ${formatSqlLiteral(val, c.type, dialect)}`;
+    });
+    return `UPDATE ${fullTable} SET ${quoteId(columnName, dialect)} = ${origLit} WHERE ${conds.join(' AND ')}${limitSuffix}`;
+  });
+  const suffix =
+    rows.length > 20 ? `\n-- 仅展示前 20 条回滚 UPDATE，共批量更新 ${rows.length} 条` : '';
+  return { sql, rollbackHint: `${rollbackLines.join('\n')}${suffix}` };
+}

@@ -21,6 +21,8 @@ export type WorkspaceTab =
   | 'data'
   | 'designer'
   | 'mock'
+  | 'diff'
+  | 'er'
   | 'sql'
   | 'history'
   | 'redis-keys'

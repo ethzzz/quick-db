@@ -1,5 +1,6 @@
 import { app, dialog, ipcMain, shell } from 'electron';
 import fs from 'node:fs';
+import path from 'node:path';
 import type {
   AppSettings,
   BatchImportRowsRequest,
@@ -266,6 +267,40 @@ export function registerIpcHandlers(): void {
       }
       fs.writeFileSync(saveRes.filePath, req.content, 'utf8');
       return ok({ canceled: false, filePath: saveRes.filePath });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('system:pickSqlFile', async () => {
+    try {
+      const openRes = await dialog.showOpenDialog({
+        title: '导入本地 SQL 脚本文件',
+        properties: ['openFile'],
+        filters: [
+          { name: 'SQL 脚本文件', extensions: ['sql'] },
+          { name: '文本文件', extensions: ['txt', '*'] },
+        ],
+      });
+      if (openRes.canceled || openRes.filePaths.length === 0) {
+        return ok({ canceled: true });
+      }
+      const filePath = openRes.filePaths[0];
+      const stat = fs.statSync(filePath);
+      const maxBytes = 10 * 1024 * 1024; // 10 MB safeguard
+      if (stat.size > maxBytes) {
+        throw new Error(
+          `SQL 文件体积为 ${(stat.size / 1024 / 1024).toFixed(1)} MB，超过控制台 10 MB 安全上限，建议拆分后分批恢复`
+        );
+      }
+      const content = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+      return ok({
+        canceled: false,
+        filePath,
+        fileName: path.basename(filePath),
+        sizeBytes: stat.size,
+        content,
+      });
     } catch (err) {
       return fail(err);
     }

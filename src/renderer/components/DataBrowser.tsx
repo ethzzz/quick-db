@@ -26,12 +26,15 @@ import {
   EditOutlined,
   ExperimentOutlined,
   FilterOutlined,
+  FormOutlined,
   PlusOutlined,
   ReloadOutlined,
   RollbackOutlined,
   SearchOutlined,
+  StopOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
+import type { MenuProps } from 'antd';
 import type { ColumnDef, FilterCondition, FilterOperator } from '@shared/types';
 import {
   buildCsvExport,
@@ -75,6 +78,28 @@ const NUMERIC_TYPES = new Set([
   'FLOAT',
   'DOUBLE',
 ]);
+
+const NULL_SENTINEL = '__QUICKDB_NULL__';
+
+function parseEnumValues(col?: ColumnDef): string[] {
+  if (!col || col.type.toUpperCase() !== 'ENUM' || !col.length) return [];
+  return col.length
+    .split(',')
+    .map((v) => v.trim().replace(/^['"]|['"]$/g, ''))
+    .filter(Boolean);
+}
+
+function isBoolColumn(col?: ColumnDef): boolean {
+  if (!col) return false;
+  const upper = col.type.toUpperCase();
+  return upper === 'BOOLEAN' || upper === 'BOOL';
+}
+
+function formatCellValue(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'object') return JSON.stringify(val);
+  return String(val);
+}
 
 export const DataBrowser: React.FC = () => {
   const {
@@ -420,40 +445,36 @@ export const DataBrowser: React.FC = () => {
     0
   );
 
-  const startInlineEdit = (rowKey: string, colName: string, currentVal: unknown) => {
-    setEditingCell({ rowKey, colName });
-    if (currentVal === null || currentVal === undefined) {
-      setEditingDraftValue('');
-    } else if (typeof currentVal === 'object') {
-      setEditingDraftValue(JSON.stringify(currentVal));
-    } else {
-      setEditingDraftValue(String(currentVal));
-    }
+  const clearStagedCell = (rowKey: string, colName: string) => {
+    setInlineEdits((prev) => {
+      if (!prev[rowKey]) return prev;
+      const rowMap = { ...prev[rowKey] };
+      delete rowMap[colName];
+      if (Object.keys(rowMap).length === 0) {
+        const next = { ...prev };
+        delete next[rowKey];
+        return next;
+      }
+      return { ...prev, [rowKey]: rowMap };
+    });
   };
 
-  const commitInlineDraft = (rowKey: string, colName: string, originalVal: unknown) => {
-    setEditingCell(null);
-    const origStr =
-      originalVal === null || originalVal === undefined
-        ? ''
-        : typeof originalVal === 'object'
-          ? JSON.stringify(originalVal)
-          : String(originalVal);
-    if (editingDraftValue === origStr) {
-      setInlineEdits((prev) => {
-        const rowMap = { ...(prev[rowKey] ?? {}) };
-        delete rowMap[colName];
-        if (Object.keys(rowMap).length === 0) {
-          const next = { ...prev };
-          delete next[rowKey];
-          return next;
-        }
-        return { ...prev, [rowKey]: rowMap };
-      });
+  const stageCellValue = (
+    rowKey: string,
+    colName: string,
+    originalVal: unknown,
+    nextVal: unknown
+  ) => {
+    const origIsNull = originalVal === null || originalVal === undefined;
+    const nextIsNull = nextVal === null || nextVal === undefined;
+    if (origIsNull && nextIsNull) {
+      clearStagedCell(rowKey, colName);
       return;
     }
-    const meta = activeTableSchema.columns.find((c) => c.name === colName);
-    const nextVal = editingDraftValue === '' && meta?.nullable ? null : editingDraftValue;
+    if (!origIsNull && !nextIsNull && formatCellValue(originalVal) === formatCellValue(nextVal)) {
+      clearStagedCell(rowKey, colName);
+      return;
+    }
     setInlineEdits((prev) => ({
       ...prev,
       [rowKey]: {
@@ -461,6 +482,18 @@ export const DataBrowser: React.FC = () => {
         [colName]: nextVal,
       },
     }));
+  };
+
+  const startInlineEdit = (rowKey: string, colName: string, currentVal: unknown) => {
+    setEditingCell({ rowKey, colName });
+    setEditingDraftValue(formatCellValue(currentVal));
+  };
+
+  const commitInlineDraft = (rowKey: string, colName: string, originalVal: unknown) => {
+    setEditingCell(null);
+    const meta = activeTableSchema.columns.find((c) => c.name === colName);
+    const nextVal = editingDraftValue === '' && meta?.nullable ? null : editingDraftValue;
+    stageCellValue(rowKey, colName, originalVal, nextVal);
   };
 
   const handlePrepareInlineSubmit = () => {
@@ -890,6 +923,48 @@ export const DataBrowser: React.FC = () => {
                     editingCell?.rowKey === rk && editingCell?.colName === colName;
 
                   if (isEditingThis) {
+                    const enumOpts = parseEnumValues(meta);
+                    if (enumOpts.length > 0 || isBoolColumn(meta)) {
+                      const baseOptions =
+                        enumOpts.length > 0
+                          ? enumOpts.map((o) => ({ value: o, label: o }))
+                          : [
+                              { value: 'true', label: 'true (真)' },
+                              { value: 'false', label: 'false (假)' },
+                            ];
+                      const selectOptions = meta?.nullable
+                        ? [...baseOptions, { value: NULL_SENTINEL, label: 'NULL (空值)' }]
+                        : baseOptions;
+                      const currentSelectVal =
+                        displayVal === null || displayVal === undefined
+                          ? meta?.nullable
+                            ? NULL_SENTINEL
+                            : undefined
+                          : String(displayVal);
+                      return (
+                        <Select
+                          autoFocus
+                          defaultOpen
+                          size="small"
+                          style={{ width: '100%' }}
+                          value={currentSelectVal}
+                          options={selectOptions}
+                          onChange={(picked) => {
+                            const nextVal = picked === NULL_SENTINEL ? null : picked;
+                            stageCellValue(rk, colName, val, nextVal);
+                            setEditingCell(null);
+                          }}
+                          onBlur={() => setEditingCell(null)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setEditingCell(null);
+                            }
+                          }}
+                        />
+                      );
+                    }
+
                     return (
                       <Input
                         autoFocus
@@ -902,6 +977,8 @@ export const DataBrowser: React.FC = () => {
                           if (e.key === 'Escape') {
                             e.stopPropagation();
                             setEditingCell(null);
+                          } else if (e.key === 'Tab') {
+                            commitInlineDraft(rk, colName, val);
                           }
                         }}
                       />
@@ -915,20 +992,89 @@ export const DataBrowser: React.FC = () => {
                         ? JSON.stringify(displayVal)
                         : String(displayVal);
 
+                  const cellMenuItems: MenuProps['items'] = [
+                    {
+                      key: 'edit',
+                      label: '原地编辑单元格',
+                      icon: <EditOutlined />,
+                      onClick: ({ domEvent }) => {
+                        domEvent.stopPropagation();
+                        startInlineEdit(rk, colName, displayVal);
+                      },
+                    },
+                    {
+                      key: 'set_null',
+                      label: meta?.nullable ? '设为 NULL' : '设为 NULL（该列不可为空）',
+                      icon: <StopOutlined />,
+                      disabled: !meta?.nullable,
+                      onClick: ({ domEvent }) => {
+                        domEvent.stopPropagation();
+                        stageCellValue(rk, colName, val, null);
+                      },
+                    },
+                    ...(hasEdit
+                      ? [
+                          {
+                            key: 'revert',
+                            label: '撤销此单元格修改',
+                            icon: <RollbackOutlined />,
+                            onClick: ({ domEvent }: { domEvent: React.MouseEvent | React.KeyboardEvent }) => {
+                              domEvent.stopPropagation();
+                              clearStagedCell(rk, colName);
+                            },
+                          },
+                        ]
+                      : []),
+                    { type: 'divider' as const },
+                    {
+                      key: 'copy_cell',
+                      label: '复制单元格内容',
+                      icon: <CopyOutlined />,
+                      onClick: ({ domEvent }) => {
+                        domEvent.stopPropagation();
+                        void navigator.clipboard.writeText(text ?? 'NULL');
+                        message.success('已复制单元格内容');
+                      },
+                    },
+                    {
+                      key: 'copy_row',
+                      label: '复制整行为 JSON',
+                      icon: <CodeOutlined />,
+                      onClick: ({ domEvent }) => {
+                        domEvent.stopPropagation();
+                        const merged = { ...record, ...(inlineEdits[rk] ?? {}) };
+                        void navigator.clipboard.writeText(JSON.stringify(merged, null, 2));
+                        message.success('已复制整行 JSON 数据');
+                      },
+                    },
+                    { type: 'divider' as const },
+                    {
+                      key: 'edit_row',
+                      label: '在抽屉表单中编辑此行',
+                      icon: <FormOutlined />,
+                      onClick: ({ domEvent }) => {
+                        domEvent.stopPropagation();
+                        openEditDrawer(record);
+                      },
+                    },
+                  ];
+
                   return (
-                    <div
-                      className={`cell-editable ${hasEdit ? 'cell-edited' : ''}`}
-                      onDoubleClick={() => startInlineEdit(rk, colName, displayVal)}
-                      title="双击原地编辑此单元格"
-                    >
-                      {text === null ? (
-                        <span className="null-pill">NULL</span>
-                      ) : (
-                        <Tooltip title={text.length > 24 ? text : undefined}>
-                          <span>{text}</span>
-                        </Tooltip>
-                      )}
-                    </div>
+                    <Dropdown trigger={['contextMenu']} menu={{ items: cellMenuItems }}>
+                      <div
+                        className={`cell-editable ${hasEdit ? 'cell-edited' : ''}`}
+                        onDoubleClick={() => startInlineEdit(rk, colName, displayVal)}
+                        title="双击原地编辑 · 右键更多操作"
+                      >
+                        {text === null ? (
+                          <span className="null-pill">NULL</span>
+                        ) : (
+                          <Tooltip title={text.length > 24 ? text : undefined}>
+                            <span>{text}</span>
+                          </Tooltip>
+                        )}
+                      </div>
+                    </Dropdown>
                   );
                 },
               };
@@ -1127,13 +1273,38 @@ export const DataBrowser: React.FC = () => {
                 </Checkbox>
               )}
             </div>
-            <Input
-              disabled={batchColSetNull}
-              placeholder="输入要批量写入的新值，例如 1 / completed"
-              value={batchColValue}
-              onChange={(e) => setBatchColValue(e.target.value)}
-              onPressEnter={handlePrepareBatchColUpdate}
-            />
+            {(() => {
+              const batchMeta = activeTableSchema.columns.find((c) => c.name === batchColName);
+              const enumOpts = parseEnumValues(batchMeta);
+              if (enumOpts.length > 0 || isBoolColumn(batchMeta)) {
+                const opts =
+                  enumOpts.length > 0
+                    ? enumOpts.map((o) => ({ value: o, label: o }))
+                    : [
+                        { value: 'true', label: 'true (真)' },
+                        { value: 'false', label: 'false (假)' },
+                      ];
+                return (
+                  <Select
+                    style={{ width: '100%' }}
+                    disabled={batchColSetNull}
+                    placeholder="请选择要批量写入的值"
+                    value={batchColValue || undefined}
+                    onChange={(v) => setBatchColValue(v)}
+                    options={opts}
+                  />
+                );
+              }
+              return (
+                <Input
+                  disabled={batchColSetNull}
+                  placeholder="输入要批量写入的新值，例如 1 / completed"
+                  value={batchColValue}
+                  onChange={(e) => setBatchColValue(e.target.value)}
+                  onPressEnter={handlePrepareBatchColUpdate}
+                />
+              );
+            })()}
           </div>
         </Space>
       </Modal>

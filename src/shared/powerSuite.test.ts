@@ -140,11 +140,37 @@ describe('v1.5.0 power suite engines', () => {
     expect(graph.edges).toHaveLength(1);
     expect(graph.edges[0].fromTable).toBe('biz_order');
     expect(graph.edges[0].toTable).toBe('sys_user');
+    expect(graph.edges[0].source).toBe('inferred');
 
     const svg = exportErDiagramSvg(graph.nodes, graph.edges, false);
     expect(svg).toContain('<svg');
     expect(svg).toContain('biz_order');
     expect(svg).toContain('sys_user');
+    expect(svg).toContain('stroke-dasharray="5 3"');
+  });
+
+  it('prioritizes real FK constraints as solid lines and deduplicates against *_id inference', () => {
+    const orderWithRealFk: TableSchema = {
+      ...orderSchema,
+      foreignKeys: [
+        {
+          constraintName: 'fk_order_user',
+          columnName: 'user_id',
+          referencedTable: 'sys_user',
+          referencedColumn: 'id',
+        },
+      ],
+    };
+
+    const graph = buildErGraph([userSchema, orderWithRealFk], 'mysql');
+    expect(graph.edges).toHaveLength(1);
+    expect(graph.edges[0].source).toBe('fk');
+    expect(graph.edges[0].constraintName).toBe('fk_order_user');
+    expect(graph.edges[0].toTable).toBe('sys_user');
+
+    const svg = exportErDiagramSvg(graph.nodes, graph.edges, true);
+    expect(svg).toContain('marker-end="url(#arrow-fk)"');
+    expect(svg).toContain('真实外键约束 (FK)');
   });
 
   it('generates batch column update SQL with rollback hints for MySQL and PostgreSQL', () => {

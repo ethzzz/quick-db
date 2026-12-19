@@ -11,6 +11,7 @@ import type {
   ConnectionTestResult,
   DatabaseInfo,
   ExecuteSqlResult,
+  ForeignKeyDef,
   IndexDef,
   QueryRowsRequest,
   QueryRowsResult,
@@ -404,6 +405,43 @@ export class PostgresAdapter implements DataSourceAdapter {
       comment: '',
     }));
 
+    let foreignKeys: ForeignKeyDef[] = [];
+    try {
+      const fkRes = await pool.query<{
+        constraint_name: string;
+        column_name: string;
+        ref_schema: string;
+        ref_table: string;
+        ref_column: string;
+      }>(
+        `SELECT
+          con.conname AS constraint_name,
+          a_src.attname AS column_name,
+          n_ref.nspname AS ref_schema,
+          c_ref.relname AS ref_table,
+          a_ref.attname AS ref_column
+        FROM pg_constraint con
+        JOIN pg_class c_src ON c_src.oid = con.conrelid
+        JOIN pg_namespace n_src ON n_src.oid = c_src.relnamespace
+        JOIN pg_class c_ref ON c_ref.oid = con.confrelid
+        JOIN pg_namespace n_ref ON n_ref.oid = c_ref.relnamespace
+        JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS cols(src_attnum, ref_attnum, ord) ON true
+        JOIN pg_attribute a_src ON a_src.attrelid = c_src.oid AND a_src.attnum = cols.src_attnum
+        JOIN pg_attribute a_ref ON a_ref.attrelid = c_ref.oid AND a_ref.attnum = cols.ref_attnum
+        WHERE con.contype = 'f' AND n_src.nspname = $1 AND c_src.relname = $2
+        ORDER BY con.conname ASC, cols.ord ASC`,
+        [schema, tableName]
+      );
+      foreignKeys = fkRes.rows.map((r) => ({
+        constraintName: r.constraint_name,
+        columnName: r.column_name,
+        referencedTable: r.ref_schema === 'public' ? r.ref_table : `${r.ref_schema}.${r.ref_table}`,
+        referencedColumn: r.ref_column,
+      }));
+    } catch {
+      foreignKeys = [];
+    }
+
     return {
       database,
       name: table,
@@ -412,6 +450,7 @@ export class PostgresAdapter implements DataSourceAdapter {
       comment: metaRes.rows[0]?.comment ?? '',
       columns,
       indexes,
+      foreignKeys,
     };
   }
 

@@ -247,22 +247,49 @@ export const TableDesigner: React.FC = () => {
   const applyTableTemplate = (templateId: string) => {
     const tpl = TABLE_TEMPLATES.find((t) => t.id === templateId);
     if (!tpl || !activeDatabase) return;
+    const mappedColumns: ColumnDef[] = tpl.columns.map((c) => {
+      if (dialect === 'postgres') {
+        let pgType = c.type;
+        let pgLen = c.length ?? '';
+        if (c.autoIncrement && pgType === 'BIGINT') pgType = 'BIGSERIAL';
+        else if (c.autoIncrement && pgType === 'INT') pgType = 'SERIAL';
+        else if (pgType === 'TINYINT') pgType = 'SMALLINT';
+        else if (pgType === 'INT') pgType = 'INTEGER';
+        else if (pgType === 'DATETIME') pgType = 'TIMESTAMPTZ';
+        else if (pgType === 'DECIMAL') pgType = 'NUMERIC';
+        if (pgType === 'BIGSERIAL' || pgType === 'SERIAL' || pgType === 'SMALLINT' || pgType === 'INTEGER') {
+          pgLen = '';
+        }
+        return {
+          ...c,
+          type: pgType,
+          length: pgLen,
+          unsigned: false,
+          onUpdateCurrentTimestamp: false,
+          key: nextKey('col'),
+        };
+      }
+      return { ...c, key: nextKey('col') };
+    });
+
     setDraft({
       database: activeDatabase,
       name: tpl.tableName,
-      engine: 'InnoDB',
-      charset: 'utf8mb4',
-      collation: 'utf8mb4_unicode_ci',
+      engine: dialect === 'postgres' ? 'public' : 'InnoDB',
+      charset: dialect === 'postgres' ? 'UTF8' : 'utf8mb4',
+      collation: dialect === 'postgres' ? '' : 'utf8mb4_unicode_ci',
       comment: tpl.comment,
-      columns: tpl.columns.map((c) => ({ ...c, key: nextKey('col') })),
+      columns: mappedColumns,
       indexes: tpl.indexes.map((i) => ({ ...i, key: nextKey('idx'), columns: [...i.columns] })),
     });
     message.success(`已套用「${tpl.label}」，可继续点选微调`);
   };
 
-  const moveColumn = (index: number, delta: -1 | 1) => {
+  const moveColumn = (colKey: string, delta: -1 | 1) => {
     setDraft((prev) => {
       if (!prev) return prev;
+      const index = prev.columns.findIndex((c) => c.key === colKey);
+      if (index < 0) return prev;
       const target = index + delta;
       if (target < 0 || target >= prev.columns.length) return prev;
       const nextCols = [...prev.columns];
@@ -493,42 +520,59 @@ export const TableDesigner: React.FC = () => {
               onChange={(e) => setDraft({ ...draft, comment: e.target.value })}
             />
           </Col>
-          <Col span={4}>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              存储引擎
-            </Typography.Text>
-            <Select
-              style={{ width: '100%', marginTop: 4 }}
-              value={draft.engine}
-              onChange={(val) => setDraft({ ...draft, engine: val })}
-              options={[
-                { value: 'InnoDB', label: 'InnoDB' },
-                { value: 'MyISAM', label: 'MyISAM' },
-                { value: 'MEMORY', label: 'MEMORY' },
-              ]}
-            />
-          </Col>
-          <Col span={5}>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              字符集
-            </Typography.Text>
-            <Select
-              style={{ width: '100%', marginTop: 4 }}
-              value={draft.charset}
-              onChange={(val) =>
-                setDraft({
-                  ...draft,
-                  charset: val,
-                  collation: val === 'utf8mb4' ? 'utf8mb4_unicode_ci' : `${val}_general_ci`,
-                })
-              }
-              options={[
-                { value: 'utf8mb4', label: 'utf8mb4' },
-                { value: 'utf8', label: 'utf8' },
-                { value: 'latin1', label: 'latin1' },
-              ]}
-            />
-          </Col>
+          {dialect === 'mysql' ? (
+            <>
+              <Col span={4}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  存储引擎
+                </Typography.Text>
+                <Select
+                  style={{ width: '100%', marginTop: 4 }}
+                  value={draft.engine}
+                  onChange={(val) => setDraft({ ...draft, engine: val })}
+                  options={[
+                    { value: 'InnoDB', label: 'InnoDB' },
+                    { value: 'MyISAM', label: 'MyISAM' },
+                    { value: 'MEMORY', label: 'MEMORY' },
+                  ]}
+                />
+              </Col>
+              <Col span={5}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  字符集
+                </Typography.Text>
+                <Select
+                  style={{ width: '100%', marginTop: 4 }}
+                  value={draft.charset}
+                  onChange={(val) =>
+                    setDraft({
+                      ...draft,
+                      charset: val,
+                      collation: val === 'utf8mb4' ? 'utf8mb4_unicode_ci' : `${val}_general_ci`,
+                    })
+                  }
+                  options={[
+                    { value: 'utf8mb4', label: 'utf8mb4' },
+                    { value: 'utf8', label: 'utf8' },
+                    { value: 'latin1', label: 'latin1' },
+                  ]}
+                />
+              </Col>
+            </>
+          ) : (
+            <Col span={9}>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                PostgreSQL 信息
+              </Typography.Text>
+              <div style={{ marginTop: 8 }}>
+                <Space size={6}>
+                  <Tag color="purple">PostgreSQL</Tag>
+                  <Tag>Schema: {draft.engine || 'public'}</Tag>
+                  <Tag>UTF8</Tag>
+                </Space>
+              </div>
+            </Col>
+          )}
         </Row>
       </div>
 
@@ -664,17 +708,23 @@ export const TableDesigner: React.FC = () => {
                           />
                         ),
                       },
-                      {
-                        title: '无符号',
-                        width: 60,
-                        align: 'center',
-                        render: (_, row) => (
-                          <Checkbox
-                            checked={row.unsigned}
-                            onChange={(e) => updateColumn(row.key, { unsigned: e.target.checked })}
-                          />
-                        ),
-                      },
+                      ...(dialect === 'mysql'
+                        ? [
+                            {
+                              title: '无符号',
+                              width: 60,
+                              align: 'center' as const,
+                              render: (_: unknown, row: ColumnDef) => (
+                                <Checkbox
+                                  checked={row.unsigned}
+                                  onChange={(e) =>
+                                    updateColumn(row.key, { unsigned: e.target.checked })
+                                  }
+                                />
+                              ),
+                            },
+                          ]
+                        : []),
                       {
                         title: '默认值',
                         width: 150,
@@ -709,31 +759,35 @@ export const TableDesigner: React.FC = () => {
                         title: '操作',
                         width: 100,
                         fixed: 'right',
-                        render: (_, row, idx) => (
-                          <Space size={2}>
-                            <Button
-                              type="text"
-                              size="small"
-                              icon={<ArrowUpOutlined />}
-                              disabled={idx === 0}
-                              onClick={() => moveColumn(idx, -1)}
-                            />
-                            <Button
-                              type="text"
-                              size="small"
-                              icon={<ArrowDownOutlined />}
-                              disabled={idx === draft.columns.length - 1}
-                              onClick={() => moveColumn(idx, 1)}
-                            />
-                            <Button
-                              type="text"
-                              size="small"
-                              danger
-                              icon={<DeleteOutlined />}
-                              onClick={() => removeColumn(row.key)}
-                            />
-                          </Space>
-                        ),
+                        render: (_, row) => {
+                          const realIdx = draft.columns.findIndex((c) => c.key === row.key);
+                          const isSearching = colSearch.trim().length > 0;
+                          return (
+                            <Space size={2}>
+                              <Button
+                                type="text"
+                                size="small"
+                                icon={<ArrowUpOutlined />}
+                                disabled={isSearching || realIdx <= 0}
+                                onClick={() => moveColumn(row.key, -1)}
+                              />
+                              <Button
+                                type="text"
+                                size="small"
+                                icon={<ArrowDownOutlined />}
+                                disabled={isSearching || realIdx >= draft.columns.length - 1}
+                                onClick={() => moveColumn(row.key, 1)}
+                              />
+                              <Button
+                                type="text"
+                                size="small"
+                                danger
+                                icon={<DeleteOutlined />}
+                                onClick={() => removeColumn(row.key)}
+                              />
+                            </Space>
+                          );
+                        },
                       },
                     ]}
                   />

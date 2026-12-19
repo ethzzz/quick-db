@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
   Checkbox,
@@ -123,12 +123,20 @@ export const DataBrowser: React.FC = () => {
   const [importOpen, setImportOpen] = useState(false);
   const [codeDrawerOpen, setCodeDrawerOpen] = useState(false);
 
+  const prevTableCtxRef = useRef<string>('');
+
   const fetchRows = useCallback(
-    async (opts?: { nextPage?: number; nextPageSize?: number; nextFilters?: FilterCondition[] }) => {
+    async (opts?: {
+      nextPage?: number;
+      nextPageSize?: number;
+      nextFilters?: FilterCondition[];
+      nextOrderBy?: string | null;
+    }) => {
       if (!activeConnectionId || !activeDatabase || !activeTable) return;
       const targetPage = opts?.nextPage ?? page;
       const targetSize = opts?.nextPageSize ?? pageSize;
       const targetFilters = opts?.nextFilters ?? filters;
+      const targetOrderBy = opts?.nextOrderBy === null ? undefined : (opts?.nextOrderBy ?? orderBy);
 
       setLoading(true);
       try {
@@ -139,7 +147,7 @@ export const DataBrowser: React.FC = () => {
             table: activeTable,
             page: targetPage,
             pageSize: targetSize,
-            orderBy,
+            orderBy: targetOrderBy,
             orderDir,
             filters: targetFilters.filter(
               (f) =>
@@ -163,17 +171,22 @@ export const DataBrowser: React.FC = () => {
     [activeConnectionId, activeDatabase, activeTable, page, pageSize, orderBy, orderDir, filters]
   );
 
-  // Reset pagination/filters when switching tables
+  // Atomically reset pagination/filters when switching tables without issuing a stale-filter query
   useEffect(() => {
-    setPage(1);
-    setOrderBy(undefined);
-    setFilters([]);
-    setSelectedRowKeys([]);
-  }, [activeConnectionId, activeDatabase, activeTable]);
-
-  useEffect(() => {
+    const ctxKey = `${activeConnectionId ?? ''}::${activeDatabase ?? ''}::${activeTable ?? ''}`;
+    if (prevTableCtxRef.current !== ctxKey) {
+      prevTableCtxRef.current = ctxKey;
+      setPage(1);
+      setOrderBy(undefined);
+      setFilters([]);
+      setSelectedRowKeys([]);
+      if (activeConnectionId && activeDatabase && activeTable) {
+        void fetchRows({ nextPage: 1, nextFilters: [], nextOrderBy: null });
+      }
+      return;
+    }
     void fetchRows();
-  }, [fetchRows, dataRefreshTick]);
+  }, [activeConnectionId, activeDatabase, activeTable, fetchRows, dataRefreshTick]);
 
   const rowKeyFn = useCallback(
     (record: Record<string, unknown>, idx?: number) => {
@@ -398,6 +411,20 @@ export const DataBrowser: React.FC = () => {
       );
     }
 
+    if (upperType === 'BOOLEAN' || upperType === 'BOOL') {
+      return (
+        <Select
+          disabled={isNull}
+          allowClear
+          placeholder="选择布尔值"
+          options={[
+            { value: 'true', label: 'true (真)' },
+            { value: 'false', label: 'false (假)' },
+          ]}
+        />
+      );
+    }
+
     if (NUMERIC_TYPES.has(upperType)) {
       return (
         <InputNumber
@@ -559,7 +586,7 @@ export const DataBrowser: React.FC = () => {
             style={{
               marginTop: 12,
               paddingTop: 10,
-              borderTop: '1px solid #eef2f6',
+              borderTop: '1px solid var(--border-subtle)',
               display: 'flex',
               flexDirection: 'column',
               gap: 8,
@@ -637,6 +664,25 @@ export const DataBrowser: React.FC = () => {
           rowSelection={{
             selectedRowKeys,
             onChange: setSelectedRowKeys,
+          }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={filters.length > 0 ? '没有符合筛选条件的记录' : '当前数据表暂无记录'}
+              >
+                {filters.length === 0 && (
+                  <Space>
+                    <Button type="primary" size="small" icon={<PlusOutlined />} onClick={() => openInsertDrawer()}>
+                      表单新增一条
+                    </Button>
+                    <Button size="small" icon={<ExperimentOutlined />} onClick={() => setActiveTab('mock')}>
+                      一键批量造测试数据
+                    </Button>
+                  </Space>
+                )}
+              </Empty>
+            ),
           }}
           pagination={{
             current: page,
@@ -723,7 +769,7 @@ export const DataBrowser: React.FC = () => {
         />
 
         {lastQuerySql && (
-          <div style={{ marginTop: 8, fontSize: 11, color: '#64748b', fontFamily: 'monospace' }}>
+          <div style={{ marginTop: 8, fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace' }}>
             当前查询：{lastQuerySql}
           </div>
         )}

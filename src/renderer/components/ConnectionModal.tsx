@@ -165,9 +165,27 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     }
   };
 
+  const validateWithTabSwitch = async (): Promise<ConnectionInput> => {
+    try {
+      return await form.validateFields();
+    } catch (err: unknown) {
+      const errorFields = (err as { errorFields?: { name?: (string | number)[] }[] })?.errorFields;
+      if (Array.isArray(errorFields) && errorFields.length > 0) {
+        const hasSshError = errorFields.some((f) => f.name?.[0] === 'ssh');
+        const hasGeneralError = errorFields.some((f) => f.name?.[0] !== 'ssh');
+        if (hasSshError && !hasGeneralError) {
+          setActiveSubTab('ssh');
+        } else if (hasGeneralError && !hasSshError) {
+          setActiveSubTab('general');
+        }
+      }
+      throw err;
+    }
+  };
+
   const handleTest = async () => {
     try {
-      const values = await form.validateFields();
+      const values = await validateWithTabSwitch();
       setTesting(true);
       setTestResult(null);
       const res = await unwrap(getApi().connections.test(values));
@@ -183,7 +201,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
 
   const handleSubmit = async () => {
     try {
-      const values = await form.validateFields();
+      const values = await validateWithTabSwitch();
       setSaving(true);
       const saved = await unwrap(
         getApi().connections.save({

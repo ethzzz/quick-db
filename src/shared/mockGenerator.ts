@@ -84,7 +84,7 @@ export function inferMockRule(col: ColumnDef): MockFieldRule {
     nullRate: 0,
   };
 
-  if (col.autoIncrement) {
+  if (col.autoIncrement || upperType.includes('SERIAL')) {
     return { ...baseRule, enabled: false, ruleType: 'skip' };
   }
 

@@ -71,9 +71,10 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Windows Installers
+        shell: bash
         run: |
           pnpm run build
-          pnpm exec electron-builder --win --x64 --publish never -c.win.signAndEditExecutable=true
+          pnpm exec electron-builder --win --x64 --publish never --config.win.signAndEditExecutable=true
 
       - name: Generate Release Notes & SHA-256 Checksums
         shell: bash

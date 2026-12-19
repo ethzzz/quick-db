@@ -103,7 +103,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       }
     );
 
-    if (activeConn?.type === 'mysql' && activeDatabase) {
+    if ((activeConn?.type === 'mysql' || activeConn?.type === 'postgres') && activeDatabase) {
       list.push(
         {
           id: 'act:create-table',
@@ -115,7 +115,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         {
           id: 'act:mysql-mock',
           group: '快捷操作',
-          label: '打开 MySQL 智能批量造测试数据',
+          label: '打开智能批量造测试数据',
           icon: <ExperimentOutlined />,
           action: () => setActiveTab('mock'),
         }
@@ -148,8 +148,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       );
     }
 
-    // 2. Tables in active MySQL database
-    if (activeConn?.type === 'mysql') {
+    // 2. Tables in active MySQL / PostgreSQL database
+    if (activeConn?.type === 'mysql' || activeConn?.type === 'postgres') {
       for (const t of tables) {
         list.push({
           id: `tbl:${t.name}`,

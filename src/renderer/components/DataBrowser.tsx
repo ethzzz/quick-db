@@ -87,6 +87,7 @@ export const DataBrowser: React.FC = () => {
   } = useAppStore();
 
   const activeConn = connections.find((c) => c.id === activeConnectionId);
+  const dialect = activeConn?.type === 'postgres' ? 'postgres' : 'mysql';
 
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
   const [columns, setColumns] = useState<string[]>([]);
@@ -294,7 +295,13 @@ export const DataBrowser: React.FC = () => {
     }
 
     if (drawerMode === 'insert') {
-      const built = buildInsertRowSql(activeDatabase, activeTable, payload, activeTableSchema.columns);
+      const built = buildInsertRowSql(
+        activeDatabase,
+        activeTable,
+        payload,
+        activeTableSchema.columns,
+        dialect
+      );
       setPendingAction({
         title: `确认表单新增记录到 ${activeTable}`,
         sql: built.sql,
@@ -308,7 +315,8 @@ export const DataBrowser: React.FC = () => {
         activeTable,
         editingRow,
         payload,
-        activeTableSchema.columns
+        activeTableSchema.columns,
+        dialect
       );
       if (!built.hasChanges) {
         message.info('当前表单没有任何字段被修改');
@@ -326,7 +334,13 @@ export const DataBrowser: React.FC = () => {
 
   const handlePrepareDelete = (targetRows: Record<string, unknown>[]) => {
     if (targetRows.length === 0) return;
-    const built = buildDeleteRowsSql(activeDatabase, activeTable, targetRows, activeTableSchema.columns);
+    const built = buildDeleteRowsSql(
+      activeDatabase,
+      activeTable,
+      targetRows,
+      activeTableSchema.columns,
+      dialect
+    );
     setPendingAction({
       title: `确认删除 ${targetRows.length} 条数据`,
       sql: built.sql,
@@ -441,7 +455,13 @@ export const DataBrowser: React.FC = () => {
       content = buildJsonExport(rows);
       mime = 'application/json;charset=utf-8';
     } else {
-      content = buildInsertSqlExport(activeDatabase, activeTable, activeTableSchema.columns, rows);
+      content = buildInsertSqlExport(
+        activeDatabase,
+        activeTable,
+        activeTableSchema.columns,
+        rows,
+        dialect
+      );
       mime = 'text/sql;charset=utf-8';
       ext = 'sql';
     }

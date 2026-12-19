@@ -149,6 +149,8 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
   };
 
   const activeConn = connections.find((c) => c.id === activeConnectionId) ?? null;
+  const isRelational = activeConn?.type === 'mysql' || activeConn?.type === 'postgres';
+  const sqlDialect = activeConn?.type === 'postgres' ? 'postgres' : 'mysql';
 
   const visibleDatabases = useMemo(() => {
     return showSystemDbs ? databases : databases.filter((d) => !SYSTEM_DBS.has(d.name));
@@ -220,7 +222,7 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
 
   const handleDropOrTruncate = (table: TableSummary, action: 'DROP' | 'TRUNCATE') => {
     if (!activeConnectionId || !activeDatabase) return;
-    const fullTable = qualifyTable(activeDatabase, table.name);
+    const fullTable = qualifyTable(activeDatabase, table.name, sqlDialect);
     const sql =
       action === 'DROP' ? `DROP TABLE ${fullTable};` : `TRUNCATE TABLE ${fullTable};`;
     setPendingDangerTable({ table, action, sql });
@@ -262,11 +264,15 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
       message.warning('请输入新表名');
       return;
     }
-    const srcFull = qualifyTable(activeDatabase, cloneTableTarget.table.name);
-    const dstFull = qualifyTable(activeDatabase, targetName);
+    const srcFull = qualifyTable(activeDatabase, cloneTableTarget.table.name, sqlDialect);
+    const dstFull = qualifyTable(activeDatabase, targetName, sqlDialect);
+    const createLike =
+      sqlDialect === 'postgres'
+        ? `CREATE TABLE ${dstFull} (LIKE ${srcFull} INCLUDING ALL);`
+        : `CREATE TABLE ${dstFull} LIKE ${srcFull};`;
     const sql = cloneTableTarget.withData
-      ? `CREATE TABLE ${dstFull} LIKE ${srcFull};\nINSERT INTO ${dstFull} SELECT * FROM ${srcFull};`
-      : `CREATE TABLE ${dstFull} LIKE ${srcFull};`;
+      ? `${createLike}\nINSERT INTO ${dstFull} SELECT * FROM ${srcFull};`
+      : createLike;
 
     setCloningTable(true);
     try {
@@ -501,8 +507,18 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
                   {c.name}
                 </span>
                 <span className="select-option-meta">
-                  <Tag color={c.type === 'mysql' ? 'geekblue' : 'volcano'} style={{ margin: 0 }}>
-                    {c.type.toUpperCase()}
+                  {c.ssh?.enabled && (
+                    <Tag color="green" style={{ margin: 0 }}>
+                      SSH
+                    </Tag>
+                  )}
+                  <Tag
+                    color={
+                      c.type === 'mysql' ? 'geekblue' : c.type === 'postgres' ? 'purple' : 'volcano'
+                    }
+                    style={{ margin: 0 }}
+                  >
+                    {c.type === 'postgres' ? 'PG' : c.type.toUpperCase()}
                   </Tag>
                   <Tag color={ENV_COLOR[c.env]} style={{ margin: 0 }}>
                     {c.env}
@@ -525,7 +541,7 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
             }}
           >
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {activeConn.host}:{activeConn.port}
+              {activeConn.ssh?.enabled ? `SSH→ ${activeConn.host}:${activeConn.port}` : `${activeConn.host}:${activeConn.port}`}
             </span>
             <Space size={2}>
               <Tooltip title="复制此连接">
@@ -559,7 +575,7 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
       </div>
 
       {/* Database Selector */}
-      {activeConn?.type === 'mysql' && (
+      {isRelational && (
         <div className="sidebar-section">
           <div
             style={{
@@ -576,16 +592,18 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
               </Typography.Text>
             </Space>
             <Space size={2}>
-              <Tooltip title={showSystemDbs ? '隐藏系统库' : '显示系统库'}>
-                <Button
-                  type="link"
-                  size="small"
-                  style={{ fontSize: 11, padding: '0 4px' }}
-                  onClick={() => setShowSystemDbs((v) => !v)}
-                >
-                  {showSystemDbs ? '隐藏系统库' : '系统库'}
-                </Button>
-              </Tooltip>
+              {activeConn?.type === 'mysql' && (
+                <Tooltip title={showSystemDbs ? '隐藏系统库' : '显示系统库'}>
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ fontSize: 11, padding: '0 4px' }}
+                    onClick={() => setShowSystemDbs((v) => !v)}
+                  >
+                    {showSystemDbs ? '隐藏系统库' : '系统库'}
+                  </Button>
+                </Tooltip>
+              )}
               <Tooltip title="新建数据库">
                 <Button
                   type="text"
@@ -594,7 +612,7 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
                   onClick={() => {
                     dbForm.setFieldsValue({
                       name: '',
-                      charset: 'utf8mb4',
+                      charset: sqlDialect === 'postgres' ? 'UTF8' : 'utf8mb4',
                       collation: 'utf8mb4_unicode_ci',
                     });
                     setCreateDbOpen(true);
@@ -625,7 +643,9 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
               label: (
                 <div className="select-option-row">
                   <span className="select-option-title">{d.name}</span>
-                  <span className="select-option-meta">{d.tableCount ?? 0} 表</span>
+                  {d.tableCount !== undefined && (
+                    <span className="select-option-meta">{d.tableCount} 表</span>
+                  )}
                 </div>
               ),
             }))}
@@ -936,7 +956,7 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
       {/* Create Database Modal */}
       <Modal
         open={createDbOpen}
-        title="新建 MySQL 数据库"
+        title={sqlDialect === 'postgres' ? '新建 PostgreSQL 数据库' : '新建 MySQL 数据库'}
         onCancel={() => setCreateDbOpen(false)}
         onOk={handleCreateDatabase}
         confirmLoading={creatingDb}
@@ -953,23 +973,31 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
           >
             <Input placeholder="例如：biz_dev_db" />
           </Form.Item>
-          <Form.Item label="字符集 (Charset)" name="charset" rules={[{ required: true }]}>
-            <Select
-              options={[
-                { value: 'utf8mb4', label: 'utf8mb4（推荐，完整支持 Emoji 与中文）' },
-                { value: 'utf8', label: 'utf8' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item label="排序规则 (Collation)" name="collation" rules={[{ required: true }]}>
-            <Select
-              options={[
-                { value: 'utf8mb4_unicode_ci', label: 'utf8mb4_unicode_ci（推荐）' },
-                { value: 'utf8mb4_general_ci', label: 'utf8mb4_general_ci' },
-                { value: 'utf8mb4_0900_ai_ci', label: 'utf8mb4_0900_ai_ci (MySQL 8)' },
-              ]}
-            />
-          </Form.Item>
+          {sqlDialect === 'mysql' ? (
+            <>
+              <Form.Item label="字符集 (Charset)" name="charset" rules={[{ required: true }]}>
+                <Select
+                  options={[
+                    { value: 'utf8mb4', label: 'utf8mb4（推荐，完整支持 Emoji 与中文）' },
+                    { value: 'utf8', label: 'utf8' },
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item label="排序规则 (Collation)" name="collation" rules={[{ required: true }]}>
+                <Select
+                  options={[
+                    { value: 'utf8mb4_unicode_ci', label: 'utf8mb4_unicode_ci（推荐）' },
+                    { value: 'utf8mb4_general_ci', label: 'utf8mb4_general_ci' },
+                    { value: 'utf8mb4_0900_ai_ci', label: 'utf8mb4_0900_ai_ci (MySQL 8)' },
+                  ]}
+                />
+              </Form.Item>
+            </>
+          ) : (
+            <Form.Item label="字符编码 (Encoding)" name="charset" rules={[{ required: true }]}>
+              <Select options={[{ value: 'UTF8', label: 'UTF8（推荐）' }]} />
+            </Form.Item>
+          )}
         </Form>
       </Modal>
       <SqlPreviewModal
@@ -1012,9 +1040,17 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
           />
           {cloneTableTarget && activeDatabase && cloneNewName.trim() && (
             <pre className="sql-code-box sql-code-box-compact">
-              {cloneTableTarget.withData
-                ? `CREATE TABLE ${qualifyTable(activeDatabase, cloneNewName.trim())} LIKE ${qualifyTable(activeDatabase, cloneTableTarget.table.name)};\nINSERT INTO ${qualifyTable(activeDatabase, cloneNewName.trim())} SELECT * FROM ${qualifyTable(activeDatabase, cloneTableTarget.table.name)};`
-                : `CREATE TABLE ${qualifyTable(activeDatabase, cloneNewName.trim())} LIKE ${qualifyTable(activeDatabase, cloneTableTarget.table.name)};`}
+              {(() => {
+                const src = qualifyTable(activeDatabase, cloneTableTarget.table.name, sqlDialect);
+                const dst = qualifyTable(activeDatabase, cloneNewName.trim(), sqlDialect);
+                const likeSql =
+                  sqlDialect === 'postgres'
+                    ? `CREATE TABLE ${dst} (LIKE ${src} INCLUDING ALL);`
+                    : `CREATE TABLE ${dst} LIKE ${src};`;
+                return cloneTableTarget.withData
+                  ? `${likeSql}\nINSERT INTO ${dst} SELECT * FROM ${src};`
+                  : likeSql;
+              })()}
             </pre>
           )}
         </Space>

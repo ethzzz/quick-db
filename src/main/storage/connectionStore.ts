@@ -2,11 +2,19 @@ import { app, safeStorage } from 'electron';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ConnectionInput, ConnectionProfile } from '@shared/types';
+import type { ConnectionInput, ConnectionProfile, SshConfig } from '@shared/types';
 
-interface StoredConnection extends Omit<ConnectionProfile, 'password'> {
+interface StoredSshConfig extends Omit<SshConfig, 'password' | 'passphrase'> {
+  encryptedPassword?: string;
+  passwordMode?: 'safeStorage' | 'plain';
+  encryptedPassphrase?: string;
+  passphraseMode?: 'safeStorage' | 'plain';
+}
+
+interface StoredConnection extends Omit<ConnectionProfile, 'password' | 'ssh'> {
   encryptedPassword: string;
   encryptionMode: 'safeStorage' | 'plain';
+  ssh?: StoredSshConfig;
 }
 
 const CONNECTIONS_FILE = 'connections.json';
@@ -33,7 +41,7 @@ function encryptSecret(plain: string): { value: string; mode: 'safeStorage' | 'p
   };
 }
 
-function decryptSecret(value: string, mode: 'safeStorage' | 'plain'): string {
+function decryptSecret(value?: string, mode: 'safeStorage' | 'plain' = 'plain'): string {
   if (!value) return '';
   try {
     if (mode === 'safeStorage' && safeStorage.isEncryptionAvailable()) {
@@ -43,6 +51,40 @@ function decryptSecret(value: string, mode: 'safeStorage' | 'plain'): string {
   } catch {
     return '';
   }
+}
+
+function encodeSsh(ssh?: SshConfig): StoredSshConfig | undefined {
+  if (!ssh) return undefined;
+  const pwdEnc = encryptSecret(ssh.password ?? '');
+  const passEnc = encryptSecret(ssh.passphrase ?? '');
+  return {
+    enabled: Boolean(ssh.enabled),
+    host: (ssh.host ?? '').trim(),
+    port: Number(ssh.port) || 22,
+    username: (ssh.username ?? '').trim(),
+    authType: ssh.authType === 'privateKey' ? 'privateKey' : 'password',
+    privateKeyPath: ssh.privateKeyPath?.trim() || undefined,
+    privateKey: ssh.privateKey?.trim() || undefined,
+    encryptedPassword: pwdEnc.value,
+    passwordMode: pwdEnc.mode,
+    encryptedPassphrase: passEnc.value,
+    passphraseMode: passEnc.mode,
+  };
+}
+
+function decodeSsh(stored?: StoredSshConfig): SshConfig | undefined {
+  if (!stored) return undefined;
+  return {
+    enabled: Boolean(stored.enabled),
+    host: stored.host ?? '',
+    port: Number(stored.port) || 22,
+    username: stored.username ?? '',
+    authType: stored.authType === 'privateKey' ? 'privateKey' : 'password',
+    password: decryptSecret(stored.encryptedPassword, stored.passwordMode),
+    privateKeyPath: stored.privateKeyPath,
+    privateKey: stored.privateKey,
+    passphrase: decryptSecret(stored.encryptedPassphrase, stored.passphraseMode),
+  };
 }
 
 export class ConnectionStore {
@@ -65,9 +107,10 @@ export class ConnectionStore {
   }
 
   list(): ConnectionProfile[] {
-    return this.readAllRaw().map(({ encryptedPassword, encryptionMode, ...rest }) => ({
+    return this.readAllRaw().map(({ encryptedPassword, encryptionMode, ssh, ...rest }) => ({
       ...rest,
       password: decryptSecret(encryptedPassword, encryptionMode),
+      ssh: decodeSsh(ssh),
     }));
   }
 
@@ -79,6 +122,7 @@ export class ConnectionStore {
     const all = this.readAllRaw();
     const now = new Date().toISOString();
     const enc = encryptSecret(input.password ?? '');
+    const encodedSsh = encodeSsh(input.ssh);
 
     if (input.id) {
       const idx = all.findIndex((c) => c.id === input.id);
@@ -97,14 +141,15 @@ export class ConnectionStore {
           allowPublicKeyRetrieval: Boolean(input.allowPublicKeyRetrieval),
           connectTimeout: input.connectTimeout ?? 8000,
           redisDb: input.redisDb,
+          ssh: encodedSsh,
           encryptedPassword: enc.value,
           encryptionMode: enc.mode,
           updatedAt: now,
         };
         all[idx] = updated;
         this.writeAllRaw(all);
-        const { encryptedPassword: _e, encryptionMode: _m, ...rest } = updated;
-        return { ...rest, password: input.password ?? '' };
+        const { encryptedPassword: _e, encryptionMode: _m, ssh: _s, ...rest } = updated;
+        return { ...rest, password: input.password ?? '', ssh: input.ssh };
       }
     }
 
@@ -122,6 +167,7 @@ export class ConnectionStore {
       allowPublicKeyRetrieval: Boolean(input.allowPublicKeyRetrieval),
       connectTimeout: input.connectTimeout ?? 8000,
       redisDb: input.redisDb,
+      ssh: encodedSsh,
       encryptedPassword: enc.value,
       encryptionMode: enc.mode,
       createdAt: now,
@@ -130,8 +176,8 @@ export class ConnectionStore {
 
     all.unshift(created);
     this.writeAllRaw(all);
-    const { encryptedPassword: _e, encryptionMode: _m, ...rest } = created;
-    return { ...rest, password: input.password ?? '' };
+    const { encryptedPassword: _e, encryptionMode: _m, ssh: _s, ...rest } = created;
+    return { ...rest, password: input.password ?? '', ssh: input.ssh };
   }
 
   delete(id: string): void {
@@ -158,6 +204,7 @@ export class ConnectionStore {
       allowPublicKeyRetrieval: existing.allowPublicKeyRetrieval,
       connectTimeout: existing.connectTimeout,
       redisDb: existing.redisDb,
+      ssh: existing.ssh ? { ...existing.ssh } : undefined,
     });
   }
 }

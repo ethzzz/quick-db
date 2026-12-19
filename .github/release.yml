@@ -1,0 +1,33 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+    authors:
+      - dependabot
+  categories:
+    - title: ⚠️ 破坏性变更
+      labels:
+        - breaking
+        - breaking-change
+    - title: ✨ 新增功能
+      labels:
+        - feature
+        - enhancement
+    - title: 🚀 优化改进
+      labels:
+        - improvement
+        - performance
+        - refactor
+    - title: 🐞 修复问题
+      labels:
+        - bug
+        - fix
+    - title: 📦 构建与文档
+      labels:
+        - documentation
+        - build
+        - ci
+        - chore
+    - title: 📝 其他变更
+      labels:
+        - '*'

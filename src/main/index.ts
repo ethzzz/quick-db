@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { registerIpcHandlers } from '@main/ipc/handlers';
 import { adapterRegistry } from '@main/adapters';
+import { sshTunnelManager } from '@main/ssh/tunnelManager';
 import { updaterService } from '@main/updater';
 
 function appendCrashLog(kind: string, err: unknown): void {
@@ -177,4 +178,5 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   void adapterRegistry.disconnectAll();
+  void sshTunnelManager.closeAll();
 });

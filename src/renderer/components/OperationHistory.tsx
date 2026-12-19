@@ -83,8 +83,8 @@ export const OperationHistory: React.FC = () => {
       replayInRedisConsole(cleaned || log.sql);
       message.success('已回填到 Redis 命令控制台');
     } else {
-      if (activeConn?.type !== 'mysql') {
-        message.warning('请先在左侧切换到 MySQL 连接后再回填执行 SQL');
+      if (activeConn?.type !== 'mysql' && activeConn?.type !== 'postgres') {
+        message.warning('请先在左侧切换到 MySQL 或 PostgreSQL 连接后再回填执行 SQL');
         return;
       }
       replayInSqlConsole(log.sql);

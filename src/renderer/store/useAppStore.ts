@@ -254,13 +254,16 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     if (!conn) return;
 
-    if (conn.type === 'mysql') {
+    if (conn.type === 'mysql' || conn.type === 'postgres') {
       set({ activeTab: 'data' });
       await get().refreshDatabases(connectionId);
-      if (conn.database) {
-        const hasDefault = get().databases.some((d) => d.name === conn.database);
+      const preferredDb = conn.database || (conn.type === 'postgres' ? 'postgres' : undefined);
+      if (preferredDb) {
+        const hasDefault = get().databases.some((d) => d.name === preferredDb);
         if (hasDefault) {
-          await get().selectDatabase(conn.database);
+          await get().selectDatabase(preferredDb);
+        } else if (conn.type === 'postgres' && get().databases.length > 0) {
+          await get().selectDatabase(get().databases[0].name);
         }
       }
       return;

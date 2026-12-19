@@ -11,7 +11,7 @@ const sharedOptions = {
   target: 'node20',
   format: 'cjs',
   sourcemap: true,
-  external: ['electron', 'mysql2', 'mysql2/promise', 'ioredis', 'electron-updater'],
+  external: ['electron', 'mysql2', 'mysql2/promise', 'ioredis', 'pg', 'ssh2', 'electron-updater'],
   alias: {
     '@shared': path.resolve(root, 'src/shared'),
     '@main': path.resolve(root, 'src/main'),

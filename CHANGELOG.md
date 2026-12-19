@@ -2,6 +2,13 @@
 
 All notable changes to **QuickDB** will be documented in this file.
 
+## [1.4.0] - 2026-12-19
+
+### Added
+- **SSH 隧道连接支持（MySQL / PostgreSQL / Redis 通用）**：支持通过跳板机建立本地加密端口转发，提供**密码认证**与**私钥文件 + Passphrase 认证**两种方式，SSH 密码与私钥口令同样使用 Windows DPAPI 加密保存。
+- **PostgreSQL 数据源全功能支持**：基于 `pg` 驱动实现独立 `PostgresAdapter`，支持可视化建表/改表（自动生成 `BIGSERIAL`、`COMMENT ON`、`CREATE INDEX`、PG `ALTER TABLE` 差异）、智能批量造测试数据（支持 `UUID`、`JSONB`、`BOOLEAN`、`TIMESTAMPTZ`）、表单化 CRUD（无主键表自动通过 `ctid` 精准修改/删除）、JSON/CSV 批量导入导出、实体代码生成与 SQL 控制台。
+- **PostgreSQL 专属字段模板**：内置 `BIGSERIAL` 主键、`UUID` 主键（`gen_random_uuid()`）、`TIMESTAMPTZ` 时间戳、`JSONB` 扩展属性等一键字段预设。
+
 ## [1.3.0] - 2026-12-18
 
 ### Added

@@ -25,7 +25,7 @@ import { useAppStore } from '@renderer/store/useAppStore';
 
 interface SnippetsDrawerProps {
   open: boolean;
-  engine: 'mysql' | 'redis';
+  engine: 'mysql' | 'postgres' | 'redis';
   initialContent?: string;
   onClose: () => void;
   onApply: (content: string) => void;
@@ -100,7 +100,13 @@ export const SnippetsDrawer: React.FC<SnippetsDrawerProps> = ({
         title={
           <Space>
             <BookOutlined />
-            <span>{engine === 'mysql' ? 'MySQL 常用 SQL 收藏夹' : 'Redis 常用命令收藏夹'}</span>
+            <span>
+              {engine === 'redis'
+                ? 'Redis 常用命令收藏夹'
+                : engine === 'postgres'
+                  ? 'PostgreSQL 常用 SQL 收藏夹'
+                  : 'MySQL 常用 SQL 收藏夹'}
+            </span>
           </Space>
         }
         extra={

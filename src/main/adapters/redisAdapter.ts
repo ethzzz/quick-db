@@ -22,6 +22,7 @@ import {
   generateRedisMockEntries,
   parseRedisCommandLine,
 } from '@shared/redisHelpers';
+import { sshTunnelManager } from '@main/ssh/tunnelManager';
 import type { DataSourceAdapter } from './types';
 
 interface ClientEntry {
@@ -37,6 +38,7 @@ function buildFingerprint(profile: ConnectionProfile): string {
     profile.password ?? '',
     profile.redisDb ?? 0,
     Boolean(profile.ssl),
+    profile.ssh ?? null,
   ]);
 }
 
@@ -96,10 +98,14 @@ export class RedisAdapter implements DataSourceAdapter {
 
   private readonly clients = new Map<string, ClientEntry>();
 
-  private createClient(input: ConnectionInput, dbOverride?: number): Redis {
+  private createClient(
+    input: ConnectionInput,
+    dbOverride?: number,
+    endpointOverride?: { host: string; port: number }
+  ): Redis {
     const client = new Redis({
-      host: input.host,
-      port: input.port,
+      host: endpointOverride?.host ?? input.host,
+      port: endpointOverride?.port ?? input.port,
       username: input.username?.trim() || undefined,
       password: input.password || undefined,
       db: dbOverride ?? input.redisDb ?? 0,
@@ -123,13 +129,14 @@ export class RedisAdapter implements DataSourceAdapter {
       entry = undefined;
     }
 
-    if (!entry) {
-      const client = this.createClient(profile, db ?? profile.redisDb ?? 0);
-      await client.connect();
-      entry = { client, fingerprint: fp };
-      this.clients.set(profile.id, entry);
-    } else if (entry.client.status === 'end' || entry.client.status === 'close') {
-      const client = this.createClient(profile, db ?? profile.redisDb ?? 0);
+    if (!entry || entry.client.status === 'end' || entry.client.status === 'close') {
+      const endpoint = await sshTunnelManager.resolveEndpoint(
+        profile.id,
+        profile.host,
+        profile.port,
+        profile.ssh
+      );
+      const client = this.createClient(profile, db ?? profile.redisDb ?? 0, endpoint);
       await client.connect();
       entry = { client, fingerprint: fp };
       this.clients.set(profile.id, entry);
@@ -143,8 +150,15 @@ export class RedisAdapter implements DataSourceAdapter {
 
   async testConnection(input: ConnectionInput): Promise<ConnectionTestResult> {
     const started = Date.now();
-    const client = this.createClient(input);
+    let tempTunnel: Awaited<ReturnType<typeof sshTunnelManager.openTemporaryTunnel>> | undefined;
+    let client: Redis | undefined;
     try {
+      let endpoint: { host: string; port: number } | undefined;
+      if (input.ssh?.enabled) {
+        tempTunnel = await sshTunnelManager.openTemporaryTunnel(input.ssh, input.host, input.port);
+        endpoint = { host: tempTunnel.localHost, port: tempTunnel.localPort };
+      }
+      client = this.createClient(input, undefined, endpoint);
       await client.connect();
       const pong = await client.ping();
       const info = await client.info('server');
@@ -154,7 +168,7 @@ export class RedisAdapter implements DataSourceAdapter {
         ok: true,
         latencyMs: Date.now() - started,
         serverVersion: version,
-        message: `连接成功 (Redis ${version}, ${pong})`,
+        message: `连接成功 (Redis ${version}, ${pong}${input.ssh?.enabled ? ' · 经 SSH 隧道' : ''})`,
       };
     } catch (err) {
       return {
@@ -163,7 +177,8 @@ export class RedisAdapter implements DataSourceAdapter {
         message: err instanceof Error ? err.message : String(err),
       };
     } finally {
-      client.disconnect();
+      client?.disconnect();
+      if (tempTunnel) await tempTunnel.close().catch(() => {});
     }
   }
 
@@ -173,6 +188,7 @@ export class RedisAdapter implements DataSourceAdapter {
       this.clients.delete(connectionId);
       entry.client.disconnect();
     }
+    await sshTunnelManager.closeTunnel(connectionId);
   }
 
   async disconnectAll(): Promise<void> {

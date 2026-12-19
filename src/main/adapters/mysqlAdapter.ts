@@ -21,6 +21,7 @@ import type {
 } from '@shared/types';
 import { buildWhereClause, qualifyTable, quoteId } from '@shared/sqlBuilder';
 import { buildBatchInsertSqlChunks, generateMockRows } from '@shared/mockGenerator';
+import { sshTunnelManager } from '@main/ssh/tunnelManager';
 import type { DataSourceAdapter } from './types';
 
 interface PoolEntry {
@@ -38,6 +39,7 @@ function buildFingerprint(profile: ConnectionProfile): string {
     profile.charset ?? 'utf8mb4',
     Boolean(profile.ssl),
     Boolean(profile.allowPublicKeyRetrieval),
+    profile.ssh ?? null,
   ]);
 }
 
@@ -92,7 +94,7 @@ export class MySqlAdapter implements DataSourceAdapter {
 
   private readonly pools = new Map<string, PoolEntry>();
 
-  private getPool(profile: ConnectionProfile): Pool {
+  private async getPool(profile: ConnectionProfile): Promise<Pool> {
     const fp = buildFingerprint(profile);
     const existing = this.pools.get(profile.id);
     if (existing && existing.fingerprint === fp) {
@@ -102,9 +104,16 @@ export class MySqlAdapter implements DataSourceAdapter {
       void existing.pool.end().catch(() => {});
     }
 
+    const endpoint = await sshTunnelManager.resolveEndpoint(
+      profile.id,
+      profile.host,
+      profile.port,
+      profile.ssh
+    );
+
     const pool = mysql.createPool({
-      host: profile.host,
-      port: profile.port,
+      host: endpoint.host,
+      port: endpoint.port,
       user: profile.username,
       password: profile.password,
       database: profile.database || undefined,
@@ -126,11 +135,20 @@ export class MySqlAdapter implements DataSourceAdapter {
 
   async testConnection(input: ConnectionInput): Promise<ConnectionTestResult> {
     const started = Date.now();
+    let tempTunnel: Awaited<ReturnType<typeof sshTunnelManager.openTemporaryTunnel>> | undefined;
     let conn: mysql.Connection | undefined;
     try {
+      let host = input.host;
+      let port = input.port;
+      if (input.ssh?.enabled) {
+        tempTunnel = await sshTunnelManager.openTemporaryTunnel(input.ssh, input.host, input.port);
+        host = tempTunnel.localHost;
+        port = tempTunnel.localPort;
+      }
+
       conn = await mysql.createConnection({
-        host: input.host,
-        port: input.port,
+        host,
+        port,
         user: input.username,
         password: input.password,
         database: input.database || undefined,
@@ -145,7 +163,7 @@ export class MySqlAdapter implements DataSourceAdapter {
         ok: true,
         latencyMs: Date.now() - started,
         serverVersion: version,
-        message: `连接成功 (MySQL ${version})`,
+        message: `连接成功 (MySQL ${version}${input.ssh?.enabled ? ' · 经 SSH 隧道' : ''})`,
       };
     } catch (err) {
       return {
@@ -157,6 +175,9 @@ export class MySqlAdapter implements DataSourceAdapter {
       if (conn) {
         await conn.end().catch(() => {});
       }
+      if (tempTunnel) {
+        await tempTunnel.close().catch(() => {});
+      }
     }
   }
 
@@ -166,6 +187,7 @@ export class MySqlAdapter implements DataSourceAdapter {
       this.pools.delete(connectionId);
       await existing.pool.end().catch(() => {});
     }
+    await sshTunnelManager.closeTunnel(connectionId);
   }
 
   async disconnectAll(): Promise<void> {
@@ -175,7 +197,7 @@ export class MySqlAdapter implements DataSourceAdapter {
   }
 
   async listDatabases(profile: ConnectionProfile): Promise<DatabaseInfo[]> {
-    const pool = this.getPool(profile);
+    const pool = await this.getPool(profile);
     const [rows] = await pool.query<RowDataPacket[]>(
       `SELECT
         s.SCHEMA_NAME AS name,
@@ -207,7 +229,7 @@ export class MySqlAdapter implements DataSourceAdapter {
   }
 
   async listTables(profile: ConnectionProfile, database: string): Promise<TableSummary[]> {
-    const pool = this.getPool(profile);
+    const pool = await this.getPool(profile);
     const [rows] = await pool.query<RowDataPacket[]>(
       `SELECT
         TABLE_NAME AS name,
@@ -238,7 +260,7 @@ export class MySqlAdapter implements DataSourceAdapter {
     database: string,
     table: string
   ): Promise<TableSchema> {
-    const pool = this.getPool(profile);
+    const pool = await this.getPool(profile);
 
     const [tableRows] = await pool.query<RowDataPacket[]>(
       `SELECT ENGINE, TABLE_COLLATION, TABLE_COMMENT
@@ -343,7 +365,7 @@ export class MySqlAdapter implements DataSourceAdapter {
   }
 
   async queryRows(profile: ConnectionProfile, req: QueryRowsRequest): Promise<QueryRowsResult> {
-    const pool = this.getPool(profile);
+    const pool = await this.getPool(profile);
     const started = Date.now();
 
     const schema = await this.getTableSchema(profile, req.database, req.table);
@@ -386,7 +408,7 @@ export class MySqlAdapter implements DataSourceAdapter {
     sql: string,
     database?: string
   ): Promise<ExecuteSqlResult> {
-    const pool = this.getPool(profile);
+    const pool = await this.getPool(profile);
     const started = Date.now();
     const conn = await pool.getConnection();
     try {
@@ -479,7 +501,7 @@ export class MySqlAdapter implements DataSourceAdapter {
       throw new Error('没有启用任何可生成的字段，请至少启用一个字段规则');
     }
 
-    const pool = this.getPool(profile);
+    const pool = await this.getPool(profile);
     const conn = await pool.getConnection();
     let insertedRows = 0;
 
@@ -535,7 +557,7 @@ export class MySqlAdapter implements DataSourceAdapter {
       throw new Error('未能生成有效的 INSERT 语句，请检查列映射');
     }
 
-    const pool = this.getPool(profile);
+    const pool = await this.getPool(profile);
     const conn = await pool.getConnection();
     let insertedRows = 0;
 

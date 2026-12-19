@@ -1,11 +1,6 @@
 name: Backfill Historical Releases
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - '.github/workflows/backfill-releases.yml'
   workflow_dispatch:
 
 permissions:

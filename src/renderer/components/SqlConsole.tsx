@@ -14,6 +14,8 @@ import {
   BookOutlined,
   ClearOutlined,
   DownloadOutlined,
+  FileTextOutlined,
+  FolderOpenOutlined,
   PlayCircleOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
@@ -22,6 +24,7 @@ import { qualifyTable } from '@shared/sqlBuilder';
 import { getApi, unwrap } from '@renderer/api/client';
 import { useAppStore } from '@renderer/store/useAppStore';
 import { SnippetsDrawer } from './SnippetsDrawer';
+import { SqlPreviewModal } from './SqlPreviewModal';
 
 export const SqlConsole: React.FC = () => {
   const {
@@ -44,10 +47,13 @@ export const SqlConsole: React.FC = () => {
   const [result, setResult] = useState<ExecuteSqlResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
+  const [loadedFile, setLoadedFile] = useState<{ fileName: string; sizeBytes: number } | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (pendingConsoleSql) {
       setSql(pendingConsoleSql);
+      setLoadedFile(null);
       consumePendingConsoleSql();
     }
   }, [pendingConsoleSql, consumePendingConsoleSql]);
@@ -55,19 +61,15 @@ export const SqlConsole: React.FC = () => {
   if (!activeConnectionId) {
     return (
       <div className="card-panel">
-        <Empty description="请先在左侧选择一个 MySQL 连接后使用 SQL 控制台" />
+        <Empty description="请先在左侧选择一个 MySQL / PostgreSQL 连接后使用 SQL 控制台" />
       </div>
     );
   }
 
-  const handleRun = async () => {
-    const trimmed = sql.trim();
-    if (!trimmed) {
-      message.warning('请输入要执行的 SQL 语句');
-      return;
-    }
+  const executeSqlNow = async (trimmed: string) => {
     setRunning(true);
     setErrorMsg(null);
+    const isRestore = Boolean(loadedFile);
     try {
       const res = await unwrap(
         getApi().mysql.executeSql({
@@ -75,29 +77,67 @@ export const SqlConsole: React.FC = () => {
           database: activeDatabase ?? undefined,
           table: activeTable ?? undefined,
           sql: trimmed,
-          category: 'RAW_SQL',
-          summary: `SQL 控制台执行 (${trimmed.slice(0, 48)}${trimmed.length > 48 ? '...' : ''})`,
+          category: isRestore ? 'SQL_RESTORE' : 'RAW_SQL',
+          summary: isRestore
+            ? `导入执行 SQL 文件：${loadedFile?.fileName}`
+            : `SQL 控制台执行 (${trimmed.slice(0, 48)}${trimmed.length > 48 ? '...' : ''})`,
         })
       );
       setResult(res);
+      setConfirmOpen(false);
       message.success(`${res.message || '执行成功'}（${res.durationMs}ms）`);
       await refreshHistory();
-      if (/^\s*(create|alter|drop|truncate|rename)/i.test(trimmed)) {
+      if (isRestore || /\b(create|alter|drop|truncate|rename)\b/i.test(trimmed)) {
         await refreshTables();
       }
-      if (/^\s*(insert|update|delete|truncate)/i.test(trimmed)) {
+      if (isRestore || /\b(insert|update|delete|truncate)\b/i.test(trimmed)) {
         bumpDataRefresh();
       }
     } catch (err) {
       setResult(null);
+      setConfirmOpen(false);
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setRunning(false);
     }
   };
 
+  const handleRun = async () => {
+    const trimmed = sql.trim();
+    if (!trimmed) {
+      message.warning('请输入要执行的 SQL 语句');
+      return;
+    }
+    const isWriteOrDanger = /\b(drop|truncate|delete|alter|update|insert|create)\b/i.test(trimmed);
+    if (activeConn?.env === 'prod' && (loadedFile || isWriteOrDanger)) {
+      setConfirmOpen(true);
+      return;
+    }
+    await executeSqlNow(trimmed);
+  };
+
+  const handleImportSqlFile = async () => {
+    try {
+      const res = await unwrap(getApi().system.pickSqlFile());
+      if (res.canceled || res.content === undefined) return;
+      setSql(res.content);
+      setLoadedFile({
+        fileName: res.fileName || 'script.sql',
+        sizeBytes: res.sizeBytes ?? res.content.length,
+      });
+      setResult(null);
+      setErrorMsg(null);
+      message.success(
+        `已载入 ${res.fileName}（${((res.sizeBytes ?? res.content.length) / 1024).toFixed(1)} KB），检查无误后点击执行即可恢复`
+      );
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '读取 SQL 文件失败');
+    }
+  };
+
   const applySnippet = (snippet: string) => {
     setSql(snippet);
+    setLoadedFile(null);
   };
 
   const handleExportJson = () => {
@@ -180,15 +220,25 @@ export const SqlConsole: React.FC = () => {
             )}
           </Space>
 
-          <Space>
+          <Space wrap>
+            <Button icon={<FolderOpenOutlined />} onClick={() => void handleImportSqlFile()}>
+              导入 .sql 文件
+            </Button>
             <Button icon={<BookOutlined />} onClick={() => setSnippetsOpen(true)}>
               SQL 收藏夹
             </Button>
-            <Button icon={<ClearOutlined />} onClick={() => setSql('')}>
+            <Button
+              icon={<ClearOutlined />}
+              onClick={() => {
+                setSql('');
+                setLoadedFile(null);
+              }}
+            >
               清空
             </Button>
             <Button
               type="primary"
+              danger={activeConn?.env === 'prod' && Boolean(loadedFile)}
               icon={<PlayCircleOutlined />}
               loading={running}
               onClick={() => void handleRun()}
@@ -198,8 +248,22 @@ export const SqlConsole: React.FC = () => {
           </Space>
         </div>
 
+        {loadedFile && (
+          <div style={{ marginBottom: 8 }}>
+            <Tag
+              color="cyan"
+              icon={<FileTextOutlined />}
+              closable
+              onClose={() => setLoadedFile(null)}
+            >
+              已载入恢复脚本：{loadedFile.fileName}（{(loadedFile.sizeBytes / 1024).toFixed(1)} KB）
+              — 点击「执行 SQL」即可导入当前库
+            </Tag>
+          </div>
+        )}
+
         <Input.TextArea
-          rows={7}
+          rows={loadedFile ? 11 : 7}
           value={sql}
           onChange={(e) => setSql(e.target.value)}
           onKeyDown={(e) => {
@@ -208,7 +272,7 @@ export const SqlConsole: React.FC = () => {
               void handleRun();
             }
           }}
-          placeholder="输入任意 MySQL 语句，支持多条语句以分号分隔..."
+          placeholder={`输入任意 ${dialect === 'postgres' ? 'PostgreSQL' : 'MySQL'} 语句，支持多条语句以分号分隔，或点击右上角「导入 .sql 文件」执行备份恢复...`}
           style={{
             fontFamily: "'Cascadia Code', Consolas, monospace",
             fontSize: 13,
@@ -280,7 +344,27 @@ export const SqlConsole: React.FC = () => {
         engine={dialect}
         initialContent={sql}
         onClose={() => setSnippetsOpen(false)}
-        onApply={(content) => setSql(content)}
+        onApply={(content) => {
+          setSql(content);
+          setLoadedFile(null);
+        }}
+      />
+
+      <SqlPreviewModal
+        open={confirmOpen}
+        title={
+          loadedFile
+            ? `生产环境确认执行恢复脚本：${loadedFile.fileName}`
+            : `生产环境确认执行 SQL 语句`
+        }
+        sql={sql.length > 4000 ? `${sql.slice(0, 4000)}\n\n-- ... (脚本共 ${sql.length} 字符，此处仅展示前 4000 字符)` : sql}
+        env={activeConn?.env}
+        danger
+        confirmKeyword={activeDatabase || activeConn?.name || 'PROD'}
+        confirmText="确认在生产环境执行"
+        loading={running}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => executeSqlNow(sql.trim())}
       />
     </Space>
   );

@@ -12,6 +12,7 @@ import type {
   ConnectionTestResult,
   DatabaseInfo,
   ExecuteSqlResult,
+  ForeignKeyDef,
   IndexDef,
   IndexType,
   QueryRowsRequest,
@@ -352,6 +353,29 @@ export class MySqlAdapter implements DataSourceAdapter {
       }
     }
 
+    let foreignKeys: ForeignKeyDef[] = [];
+    try {
+      const [fkRows] = await pool.query<RowDataPacket[]>(
+        `SELECT
+          CONSTRAINT_NAME,
+          COLUMN_NAME,
+          REFERENCED_TABLE_NAME,
+          REFERENCED_COLUMN_NAME
+        FROM information_schema.KEY_COLUMN_USAGE
+        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND REFERENCED_TABLE_NAME IS NOT NULL
+        ORDER BY CONSTRAINT_NAME ASC, ORDINAL_POSITION ASC`,
+        [database, table]
+      );
+      foreignKeys = fkRows.map((row) => ({
+        constraintName: String(row.CONSTRAINT_NAME),
+        columnName: String(row.COLUMN_NAME),
+        referencedTable: String(row.REFERENCED_TABLE_NAME),
+        referencedColumn: String(row.REFERENCED_COLUMN_NAME),
+      }));
+    } catch {
+      foreignKeys = [];
+    }
+
     return {
       database,
       name: table,
@@ -361,6 +385,7 @@ export class MySqlAdapter implements DataSourceAdapter {
       comment: String(tableMeta.TABLE_COMMENT ?? ''),
       columns,
       indexes: Array.from(indexMap.values()),
+      foreignKeys,
     };
   }
 

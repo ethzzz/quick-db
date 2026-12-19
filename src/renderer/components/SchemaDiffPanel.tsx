@@ -5,6 +5,7 @@ import {
   Checkbox,
   Col,
   Empty,
+  Input,
   Row,
   Select,
   Space,
@@ -18,7 +19,9 @@ import {
   CheckCircleOutlined,
   CopyOutlined,
   DiffOutlined,
+  DownloadOutlined,
   PlayCircleOutlined,
+  SearchOutlined,
   SwapOutlined,
 } from '@ant-design/icons';
 import type { DatabaseInfo, EnvironmentTag, SqlDialect } from '@shared/types';
@@ -75,6 +78,7 @@ export const SchemaDiffPanel: React.FC = () => {
 
   const [includeDropExtra, setIncludeDropExtra] = useState(false);
   const [onlyShowDiffs, setOnlyShowDiffs] = useState(true);
+  const [searchText, setSearchText] = useState('');
   const [comparing, setComparing] = useState(false);
   const [report, setReport] = useState<DatabaseDiffReport | null>(null);
   const [selectedTableNames, setSelectedTableNames] = useState<string[]>([]);
@@ -199,10 +203,50 @@ export const SchemaDiffPanel: React.FC = () => {
     }
   };
 
+  const handleExportSyncSql = async () => {
+    if (!selectedSyncPayload.sql) return;
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const srcConn = connections.find((c) => c.id === sourceConnId);
+    const header = [
+      `-- ============================================================`,
+      `-- QuickDB Schema Sync Approval Script`,
+      `-- Source: ${srcConn?.name ?? sourceConnId} (${srcConn?.env ?? ''}) / ${sourceDb ?? ''}`,
+      `-- Target: ${targetConn?.name ?? targetConnId} (${targetConn?.env ?? ''}) / ${targetDb ?? ''}`,
+      `-- Selected Tables: ${selectedTableNames.length}`,
+      `-- Generated At: ${new Date().toISOString()}`,
+      `-- ============================================================`,
+      '',
+    ].join('\n');
+    try {
+      const res = await unwrap(
+        getApi().system.saveTextFile({
+          title: '导出表结构同步审批脚本 (.sql)',
+          defaultName: `schema-sync-${sourceDb || 'src'}-to-${targetDb || 'target'}-${dateTag}.sql`,
+          content: `${header}${selectedSyncPayload.sql}\n`,
+          filterName: 'SQL 脚本文件',
+          extensions: ['sql'],
+        })
+      );
+      if (!res.canceled) {
+        message.success(`已导出同步审批 SQL 脚本到 ${res.filePath}`);
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '导出同步 SQL 失败');
+    }
+  };
+
   const visibleItems = useMemo(() => {
     if (!report) return [];
-    return onlyShowDiffs ? report.items.filter((i) => i.status !== 'identical') : report.items;
-  }, [report, onlyShowDiffs]);
+    const base = onlyShowDiffs ? report.items.filter((i) => i.status !== 'identical') : report.items;
+    const q = searchText.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (i) =>
+        i.tableName.toLowerCase().includes(q) ||
+        i.columnChanges.some((c) => c.name.toLowerCase().includes(q)) ||
+        i.indexChanges.some((idx) => idx.name.toLowerCase().includes(q))
+    );
+  }, [report, onlyShowDiffs, searchText]);
 
   if (!activeConnectionId) {
     return (
@@ -370,6 +414,15 @@ export const SchemaDiffPanel: React.FC = () => {
                   <Tag color="orange">需变更：{report.summary.alterCount}</Tag>
                   <Tag color="magenta">目标多余：{report.summary.extraCount}</Tag>
                   <Tag icon={<CheckCircleOutlined />}>一致：{report.summary.identicalCount}</Tag>
+                  <Input
+                    size="small"
+                    allowClear
+                    style={{ width: 190 }}
+                    prefix={<SearchOutlined style={{ color: 'var(--text-muted)' }} />}
+                    placeholder="过滤表名或变更字段..."
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                  />
                   <Checkbox
                     checked={onlyShowDiffs}
                     onChange={(e) => setOnlyShowDiffs(e.target.checked)}
@@ -378,7 +431,7 @@ export const SchemaDiffPanel: React.FC = () => {
                   </Checkbox>
                 </Space>
 
-                <Space>
+                <Space wrap>
                   <Button
                     icon={<CopyOutlined />}
                     disabled={!selectedSyncPayload.sql}
@@ -388,6 +441,13 @@ export const SchemaDiffPanel: React.FC = () => {
                     }}
                   >
                     复制选中同步 SQL
+                  </Button>
+                  <Button
+                    icon={<DownloadOutlined />}
+                    disabled={!selectedSyncPayload.sql}
+                    onClick={() => void handleExportSyncSql()}
+                  >
+                    导出同步 .sql 脚本
                   </Button>
                   <Button
                     type="primary"

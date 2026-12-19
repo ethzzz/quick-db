@@ -118,6 +118,13 @@ export interface IndexDef {
   comment?: string;
 }
 
+export interface ForeignKeyDef {
+  constraintName: string;
+  columnName: string;
+  referencedTable: string;
+  referencedColumn: string;
+}
+
 export interface TableSchema {
   database: string;
   name: string;
@@ -127,6 +134,7 @@ export interface TableSchema {
   comment: string;
   columns: ColumnDef[];
   indexes: IndexDef[];
+  foreignKeys?: ForeignKeyDef[];
 }
 
 export type FilterOperator =
@@ -248,6 +256,7 @@ export type OperationCategory =
   | 'CLONE_TABLE'
   | 'SCHEMA_SYNC'
   | 'SQL_BACKUP'
+  | 'SQL_RESTORE'
   | 'BATCH_UPDATE';
 
 export type RedisKeyType = 'string' | 'hash' | 'list' | 'set' | 'zset' | 'stream' | 'other';
@@ -400,6 +409,14 @@ export interface SaveTextFileResult {
   filePath?: string;
 }
 
+export interface PickSqlFileResult {
+  canceled?: boolean;
+  filePath?: string;
+  fileName?: string;
+  sizeBytes?: number;
+  content?: string;
+}
+
 export interface BatchImportRowsRequest {
   connectionId: string;
   database: string;
@@ -530,6 +547,7 @@ export interface QuickDbApi {
     openDataDir: () => Promise<IpcResponse<{ opened: boolean }>>;
     pickPrivateKeyFile: () => Promise<IpcResponse<{ canceled?: boolean; filePath?: string }>>;
     saveTextFile: (req: SaveTextFileRequest) => Promise<IpcResponse<SaveTextFileResult>>;
+    pickSqlFile: () => Promise<IpcResponse<PickSqlFileResult>>;
   };
   updater: {
     check: () => Promise<IpcResponse<UpdaterStatus>>;

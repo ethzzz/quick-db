@@ -46,6 +46,7 @@ const CATEGORY_LABELS: Record<OperationCategory, { label: string; color: string 
   CLONE_TABLE: { label: '复制表', color: 'blue' },
   SCHEMA_SYNC: { label: '结构同步', color: 'geekblue' },
   SQL_BACKUP: { label: 'SQL 备份', color: 'green' },
+  SQL_RESTORE: { label: 'SQL 恢复', color: 'cyan' },
   BATCH_UPDATE: { label: '批量改列', color: 'gold' },
 };
 

@@ -3,9 +3,9 @@ import {
   Button,
   Empty,
   Input,
+  Segmented,
   Space,
   Spin,
-  Switch,
   Tag,
   Typography,
   message,
@@ -44,7 +44,7 @@ export const ErDiagramPanel: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [nodes, setNodes] = useState<ErNode[]>([]);
   const [edges, setEdges] = useState<ErEdge[]>([]);
-  const [showRelations, setShowRelations] = useState(true);
+  const [relationMode, setRelationMode] = useState<'all' | 'fk' | 'none'>('all');
   const [search, setSearch] = useState('');
   const [hoveredTable, setHoveredTable] = useState<string | null>(null);
 
@@ -86,6 +86,18 @@ export const ErDiagramPanel: React.FC = () => {
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
+  const fkEdgeCount = useMemo(
+    () => edges.filter((e) => e.source === 'fk').length,
+    [edges]
+  );
+  const inferredEdgeCount = edges.length - fkEdgeCount;
+
+  const visibleEdges = useMemo(() => {
+    if (relationMode === 'none') return [];
+    if (relationMode === 'fk') return edges.filter((e) => e.source === 'fk');
+    return edges;
+  }, [edges, relationMode]);
+
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const drag = dragRef.current;
     if (!drag) return;
@@ -119,7 +131,7 @@ export const ErDiagramPanel: React.FC = () => {
     if (nodes.length === 0) return;
     const isDark =
       document.documentElement.dataset.theme === 'dark' || settings.themeMode === 'dark';
-    const svg = exportErDiagramSvg(nodes, showRelations ? edges : [], isDark);
+    const svg = exportErDiagramSvg(nodes, visibleEdges, isDark);
     try {
       const res = await unwrap(
         getApi().system.saveTextFile({
@@ -167,7 +179,8 @@ export const ErDiagramPanel: React.FC = () => {
             </Tag>
             <Typography.Text strong>{activeDatabase}</Typography.Text>
             <Tag>{nodes.length} 张表</Tag>
-            <Tag color="cyan">{edges.length} 条推断关联</Tag>
+            <Tag color="green">{fkEdgeCount} 条真实外键</Tag>
+            <Tag color="cyan">{inferredEdgeCount} 条推断关联</Tag>
             <Input
               size="small"
               allowClear
@@ -180,12 +193,16 @@ export const ErDiagramPanel: React.FC = () => {
           </Space>
 
           <Space wrap>
-            <Space size={6}>
-              <Switch size="small" checked={showRelations} onChange={setShowRelations} />
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                显示关联线
-              </Typography.Text>
-            </Space>
+            <Segmented
+              size="small"
+              value={relationMode}
+              onChange={(v) => setRelationMode(v as 'all' | 'fk' | 'none')}
+              options={[
+                { label: '全部关联', value: 'all' },
+                { label: '仅真实外键', value: 'fk' },
+                { label: '隐藏连线', value: 'none' },
+              ]}
+            />
             <Button
               size="small"
               icon={<ZoomOutOutlined />}
@@ -261,7 +278,18 @@ export const ErDiagramPanel: React.FC = () => {
                   <circle cx="1" cy="1" r="1" fill="var(--border-subtle)" />
                 </pattern>
                 <marker
-                  id="er-arrow"
+                  id="er-arrow-fk"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
+                </marker>
+                <marker
+                  id="er-arrow-inferred"
                   viewBox="0 0 10 10"
                   refX="8"
                   refY="5"
@@ -271,14 +299,24 @@ export const ErDiagramPanel: React.FC = () => {
                 >
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)" />
                 </marker>
+                <marker
+                  id="er-arrow-hover"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
+                </marker>
               </defs>
 
               <rect width="100%" height="100%" fill="url(#er-grid)" />
 
               <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
                 {/* Relationship Bezier Curves */}
-                {showRelations &&
-                  edges.map((edge) => {
+                {visibleEdges.map((edge) => {
                     const from = nodeMap.get(edge.fromTable);
                     const to = nodeMap.get(edge.toTable);
                     if (!from || !to) return null;
@@ -300,19 +338,28 @@ export const ErDiagramPanel: React.FC = () => {
                     const cx2 = fromRight ? x2 - dx : x2 + dx;
                     const isHighlighted =
                       hoveredTable === edge.fromTable || hoveredTable === edge.toTable;
+                    const isRealFk = edge.source === 'fk';
 
                     return (
                       <g key={edge.id}>
                         <path
                           d={`M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`}
                           fill="none"
-                          stroke={isHighlighted ? '#f59e0b' : 'var(--accent)'}
-                          strokeWidth={isHighlighted ? 2.5 : 1.6}
-                          strokeDasharray={isHighlighted ? undefined : '5 3'}
-                          opacity={hoveredTable && !isHighlighted ? 0.25 : 0.85}
-                          markerEnd="url(#er-arrow)"
+                          stroke={isHighlighted ? '#f59e0b' : isRealFk ? '#10b981' : 'var(--accent)'}
+                          strokeWidth={isHighlighted ? 2.6 : isRealFk ? 2.1 : 1.6}
+                          strokeDasharray={isRealFk ? undefined : '5 3'}
+                          opacity={hoveredTable && !isHighlighted ? 0.22 : isRealFk ? 0.95 : 0.8}
+                          markerEnd={
+                            isHighlighted
+                              ? 'url(#er-arrow-hover)'
+                              : isRealFk
+                                ? 'url(#er-arrow-fk)'
+                                : 'url(#er-arrow-inferred)'
+                          }
                         />
-                        <title>{`${edge.fromTable}.${edge.fromColumn} → ${edge.toTable}.${edge.toColumn}`}</title>
+                        <title>
+                          {`${isRealFk ? `[真实外键 ${edge.constraintName ?? ''}] ` : '[*_id 命名推断] '}${edge.fromTable}.${edge.fromColumn} → ${edge.toTable}.${edge.toColumn}`}
+                        </title>
                       </g>
                     );
                   })}
@@ -411,12 +458,47 @@ export const ErDiagramPanel: React.FC = () => {
             position: 'absolute',
             bottom: 10,
             left: 14,
+            right: 14,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 10,
             fontSize: 11,
             color: 'var(--text-muted)',
             pointerEvents: 'none',
           }}
         >
-          提示：拖拽空白处平移画布 · 滚轮缩放 · 拖拽任意表卡片调整布局 · 双击表卡片直达表设计器
+          <span>
+            提示：拖拽空白处平移画布 · 滚轮缩放 · 拖拽任意表卡片调整布局 · 双击表卡片直达表设计器
+          </span>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 12,
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 6,
+              padding: '3px 10px',
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <span style={{ width: 18, height: 2, background: '#10b981', display: 'inline-block' }} />
+              实线 = 真实外键 (FK)
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <span
+                style={{
+                  width: 18,
+                  height: 0,
+                  borderTop: '2px dashed var(--accent)',
+                  display: 'inline-block',
+                }}
+              />
+              虚线 = *_id 推断关联
+            </span>
+          </span>
         </div>
       </div>
     </Space>

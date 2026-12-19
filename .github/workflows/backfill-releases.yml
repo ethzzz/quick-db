@@ -15,6 +15,8 @@ jobs:
   backfill-packaged:
     name: Build & Publish ${{ matrix.tag }}
     runs-on: windows-latest
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +73,8 @@ jobs:
       - name: Generate Release Notes & SHA-256 Checksums
         shell: bash
         run: |
-          node .release-meta/scripts/generate-release-notes.mjs \
+          cp .release-meta/scripts/generate-release-notes.mjs scripts/generate-release-notes.mjs
+          node scripts/generate-release-notes.mjs \
             --tag "${{ matrix.tag }}" \
             --version "${{ matrix.version }}" \
             --repo "${GITHUB_REPOSITORY}" \
@@ -85,7 +88,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ matrix.tag }}
-          target_commitish: ${{ matrix.ref }}
           name: QuickDB ${{ matrix.tag }}
           body_path: release/RELEASE_NOTES.md
           draft: false
@@ -102,6 +104,8 @@ jobs:
   backfill-archives:
     name: Publish Archive Notes (v1.1.0 & v1.0.0)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
@@ -139,7 +143,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.1.0
-          target_commitish: d698a3fb8421db0f350b9d8815a8ae4874d28402
           name: QuickDB v1.1.0
           body_path: /tmp/RELEASE_NOTES-v1.1.0.md
           draft: false
@@ -150,7 +153,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0
-          target_commitish: d698a3fb8421db0f350b9d8815a8ae4874d28402
           name: QuickDB v1.0.0
           body_path: /tmp/RELEASE_NOTES-v1.0.0.md
           draft: false

@@ -113,6 +113,20 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           action: openCreateTableDesigner,
         },
         {
+          id: 'act:schema-diff',
+          group: '快捷操作',
+          label: '打开跨环境表结构对比与同步 (Schema Diff)',
+          icon: <ThunderboltOutlined />,
+          action: () => setActiveTab('diff'),
+        },
+        {
+          id: 'act:er-diagram',
+          group: '快捷操作',
+          label: `查看 ${activeDatabase} 可视化 ER 关系图`,
+          icon: <TableOutlined />,
+          action: () => setActiveTab('er'),
+        },
+        {
           id: 'act:mysql-mock',
           group: '快捷操作',
           label: '打开智能批量造测试数据',

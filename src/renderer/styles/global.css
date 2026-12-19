@@ -302,6 +302,23 @@ body,
   border-radius: 8px;
 }
 
+.cell-editable {
+  cursor: text;
+  padding: 2px 4px;
+  border-radius: 4px;
+  min-height: 22px;
+  transition: background 0.15s ease;
+}
+
+.cell-editable:hover {
+  background: var(--bg-hover);
+}
+
+.cell-edited {
+  background: rgba(245, 158, 11, 0.18) !important;
+  border: 1px dashed #f59e0b;
+}
+
 /* Ensure custom JSX labels inside Ant Design Select are vertically centered */
 .ant-select-single .ant-select-selection-item {
   display: flex !important;

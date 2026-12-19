@@ -22,8 +22,10 @@ import {
   CopyOutlined,
   DatabaseOutlined,
   DeleteOutlined,
+  DownloadOutlined,
   EditOutlined,
   ExperimentOutlined,
+  FileTextOutlined,
   FolderOpenOutlined,
   FolderOutlined,
   KeyOutlined,
@@ -42,6 +44,7 @@ import { qualifyTable } from '@shared/sqlBuilder';
 import { getApi, unwrap } from '@renderer/api/client';
 import { useAppStore } from '@renderer/store/useAppStore';
 import { SqlPreviewModal } from './SqlPreviewModal';
+import { DataDictionaryModal } from './DataDictionaryModal';
 
 interface SidebarExplorerProps {
   onOpenNewConnection: () => void;
@@ -124,6 +127,11 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
   } | null>(null);
   const [cloneNewName, setCloneNewName] = useState('');
   const [cloningTable, setCloningTable] = useState(false);
+  const [docExportModal, setDocExportModal] = useState<{
+    open: boolean;
+    initialTables?: string[];
+    initialTab?: 'dictionary' | 'sql_backup';
+  }>({ open: false });
 
   // Redis prefix batch ops
   const [prefixTtlModal, setPrefixTtlModal] = useState<{ prefix: string; count: number } | null>(
@@ -604,6 +612,18 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
                   </Button>
                 </Tooltip>
               )}
+              {activeDatabase && (
+                <Tooltip title="导出整库数据字典 (MD/HTML) 或 SQL 备份">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<FileTextOutlined />}
+                    onClick={() =>
+                      setDocExportModal({ open: true, initialTab: 'dictionary' })
+                    }
+                  />
+                </Tooltip>
+              )}
               <Tooltip title="新建数据库">
                 <Button
                   type="text"
@@ -914,6 +934,32 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
                                 setCloneTableTarget({ table: t, withData: true });
                               },
                             },
+                            {
+                              key: 'export-dict',
+                              icon: <FileTextOutlined />,
+                              label: '导出该表数据字典 (MD/HTML)',
+                              onClick: ({ domEvent }) => {
+                                domEvent.stopPropagation();
+                                setDocExportModal({
+                                  open: true,
+                                  initialTables: [t.name],
+                                  initialTab: 'dictionary',
+                                });
+                              },
+                            },
+                            {
+                              key: 'export-sql',
+                              icon: <DownloadOutlined />,
+                              label: '导出该表 SQL 备份 (.sql)',
+                              onClick: ({ domEvent }) => {
+                                domEvent.stopPropagation();
+                                setDocExportModal({
+                                  open: true,
+                                  initialTables: [t.name],
+                                  initialTab: 'sql_backup',
+                                });
+                              },
+                            },
                             { type: 'divider' },
                             {
                               key: 'truncate',
@@ -1109,6 +1155,19 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
         onCancel={() => setPendingPrefixDelete(null)}
         onConfirm={handleConfirmPrefixDelete}
       />
+
+      {activeConnectionId && activeDatabase && isRelational && (
+        <DataDictionaryModal
+          open={docExportModal.open}
+          connectionId={activeConnectionId}
+          database={activeDatabase}
+          dialect={sqlDialect}
+          tables={tables}
+          initialTables={docExportModal.initialTables}
+          initialTab={docExportModal.initialTab}
+          onClose={() => setDocExportModal({ open: false })}
+        />
+      )}
     </aside>
   );
 };

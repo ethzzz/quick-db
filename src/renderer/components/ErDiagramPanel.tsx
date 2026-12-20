@@ -20,6 +20,7 @@ import {
   ZoomOutOutlined,
 } from '@ant-design/icons';
 import type { SqlDialect } from '@shared/types';
+import { toSqlDialect } from '@shared/sqlBuilder';
 import {
   buildErGraph,
   exportErDiagramSvg,
@@ -39,7 +40,7 @@ export const ErDiagramPanel: React.FC = () => {
   } = useAppStore();
 
   const activeConn = connections.find((c) => c.id === activeConnectionId);
-  const dialect: SqlDialect = activeConn?.type === 'postgres' ? 'postgres' : 'mysql';
+  const dialect: SqlDialect = toSqlDialect(activeConn?.type);
 
   const [loading, setLoading] = useState(false);
   const [nodes, setNodes] = useState<ErNode[]>([]);

@@ -31,6 +31,7 @@ import {
   ToolOutlined,
 } from '@ant-design/icons';
 import type { ConnectionProfile, EnvironmentTag } from '@shared/types';
+import { isRelationalType, toSqlDialect } from '@shared/sqlBuilder';
 import { useAppStore, type WorkspaceTab } from '@renderer/store/useAppStore';
 import { SidebarExplorer } from '@renderer/components/SidebarExplorer';
 import { ConnectionModal } from '@renderer/components/ConnectionModal';
@@ -462,7 +463,7 @@ export const App: React.FC = () => {
           </span>
           <span>QuickDB</span>
           <Tag color="blue" style={{ fontWeight: 500, marginLeft: 2 }}>
-            v{appInfo?.version ?? '1.5.1'}
+            v{appInfo?.version ?? '1.6.0'}
           </Tag>
         </div>
 
@@ -476,11 +477,17 @@ export const App: React.FC = () => {
                     ? 'geekblue'
                     : activeConn.type === 'postgres'
                       ? 'purple'
-                      : 'volcano'
+                      : activeConn.type === 'sqlite'
+                        ? 'cyan'
+                        : 'volcano'
                 }
                 style={{ margin: 0 }}
               >
-                {activeConn.type === 'postgres' ? 'POSTGRES' : activeConn.type.toUpperCase()}
+                {activeConn.type === 'postgres'
+                  ? 'POSTGRES'
+                  : activeConn.type === 'sqlite'
+                    ? 'SQLITE'
+                    : activeConn.type.toUpperCase()}
               </Tag>
               {activeConn.ssh?.enabled && (
                 <Tag color="green" style={{ margin: 0 }}>
@@ -492,7 +499,7 @@ export const App: React.FC = () => {
               </Tag>
               <Typography.Text strong>{activeConn.name}</Typography.Text>
 
-              {(activeConn.type === 'mysql' || activeConn.type === 'postgres') && activeDatabase && (
+              {isRelationalType(activeConn.type) && activeDatabase && (
                 <>
                   <Typography.Text type="secondary">/</Typography.Text>
                   <Tag color="geekblue" style={{ margin: 0 }}>
@@ -500,7 +507,7 @@ export const App: React.FC = () => {
                   </Tag>
                 </>
               )}
-              {(activeConn.type === 'mysql' || activeConn.type === 'postgres') && activeTable && (
+              {isRelationalType(activeConn.type) && activeTable && (
                 <>
                   <Typography.Text type="secondary">/</Typography.Text>
                   <Typography.Text strong style={{ color: 'var(--accent)' }}>
@@ -553,7 +560,7 @@ export const App: React.FC = () => {
               快搜 Ctrl+K
             </Button>
           </Tooltip>
-          {(activeConn?.type === 'mysql' || activeConn?.type === 'postgres') && activeDatabase && (
+          {isRelationalType(activeConn?.type) && activeDatabase && (
             <>
               <Button
                 size="small"
@@ -626,7 +633,7 @@ export const App: React.FC = () => {
             ) : (
               renderWelcome()
             )
-          ) : activeConn.type === 'mysql' || activeConn.type === 'postgres' ? (
+          ) : isRelationalType(activeConn.type) ? (
             renderMySqlWorkspace()
           ) : (
             renderRedisWorkspace()
@@ -655,12 +662,12 @@ export const App: React.FC = () => {
 
       {activeConnectionId &&
         activeDatabase &&
-        (activeConn?.type === 'mysql' || activeConn?.type === 'postgres') && (
+        isRelationalType(activeConn?.type) && (
           <DataDictionaryModal
             open={topDocExportOpen}
             connectionId={activeConnectionId}
             database={activeDatabase}
-            dialect={activeConn.type === 'postgres' ? 'postgres' : 'mysql'}
+            dialect={toSqlDialect(activeConn?.type)}
             tables={tables}
             onClose={() => setTopDocExportOpen(false)}
           />

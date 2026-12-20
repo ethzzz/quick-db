@@ -1,6 +1,6 @@
-export type DataSourceType = 'mysql' | 'redis' | 'postgres';
+export type DataSourceType = 'mysql' | 'redis' | 'postgres' | 'sqlite';
 
-export type SqlDialect = 'mysql' | 'postgres';
+export type SqlDialect = 'mysql' | 'postgres' | 'sqlite';
 
 export type EnvironmentTag = 'local' | 'dev' | 'test' | 'staging' | 'prod';
 
@@ -28,6 +28,8 @@ export interface ConnectionProfile {
   username: string;
   password: string;
   database?: string;
+  /** Local database file path for SQLite connections */
+  filePath?: string;
   charset?: string;
   ssl?: boolean;
   allowPublicKeyRetrieval?: boolean;
@@ -48,6 +50,8 @@ export interface ConnectionInput {
   username: string;
   password: string;
   database?: string;
+  /** Local database file path for SQLite connections */
+  filePath?: string;
   charset?: string;
   ssl?: boolean;
   allowPublicKeyRetrieval?: boolean;
@@ -434,7 +438,7 @@ export interface BatchImportRowsResult {
 export interface SnippetItem {
   id: string;
   title: string;
-  engine: 'mysql' | 'postgres' | 'redis';
+  engine: 'mysql' | 'postgres' | 'sqlite' | 'redis';
   content: string;
   description?: string;
   createdAt: string;
@@ -443,7 +447,7 @@ export interface SnippetItem {
 export interface SnippetInput {
   id?: string;
   title: string;
-  engine: 'mysql' | 'postgres' | 'redis';
+  engine: 'mysql' | 'postgres' | 'sqlite' | 'redis';
   content: string;
   description?: string;
 }
@@ -546,6 +550,9 @@ export interface QuickDbApi {
     getAppInfo: () => Promise<IpcResponse<AppInfo>>;
     openDataDir: () => Promise<IpcResponse<{ opened: boolean }>>;
     pickPrivateKeyFile: () => Promise<IpcResponse<{ canceled?: boolean; filePath?: string }>>;
+    pickSqliteFile: (
+      mode: 'open' | 'create'
+    ) => Promise<IpcResponse<{ canceled?: boolean; filePath?: string }>>;
     saveTextFile: (req: SaveTextFileRequest) => Promise<IpcResponse<SaveTextFileResult>>;
     pickSqlFile: () => Promise<IpcResponse<PickSqlFileResult>>;
   };

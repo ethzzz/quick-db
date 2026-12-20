@@ -1,7 +1,7 @@
 {
   "name": "quick-db",
-  "version": "1.5.1",
-  "description": "QuickDB — 表单化点选式 MySQL / PostgreSQL / Redis Windows 桌面开发工作台",
+  "version": "1.6.0",
+  "description": "QuickDB — 表单化点选式 MySQL / PostgreSQL / SQLite / Redis Windows 桌面开发工作台",
   "main": "dist-electron/main/index.cjs",
   "author": "QuickDB",
   "license": "MIT",

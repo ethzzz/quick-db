@@ -2,6 +2,23 @@
 
 All notable changes to **QuickDB** will be documented in this file.
 
+## [1.6.0] - 2026-12-20
+
+**中版本重磅升级**：正式新增 **SQLite 本地数据库全功能支持**！基于 Electron 内置 `node:sqlite` 原生引擎实现零额外安装包体积、零服务部署、开箱即用，完整打通 QuickDB 全部可视化建表、造数、表单增删改查、ER 关系图、跨库对比与数据字典能力。
+
+### Added
+- **SQLite 本地数据库适配器（`SqliteAdapter`）**：基于 Node/Electron 内置 `node:sqlite`（`DatabaseSync`）实现，支持直连任意本地 `.db` / `.sqlite` / `.sqlite3` 文件或一键新建空 `.db` 文件，内置 `PRAGMA foreign_keys = ON`、`PRAGMA busy_timeout` 与多语句事务执行。
+- **SQLite 完整 SQL 方言引擎与事务级安全改表**：支持双引号标识符、`INTEGER PRIMARY KEY AUTOINCREMENT` 内联主键语法、无主键表 `rowid` 精准行级修改/删除；在表设计器修改已有列类型/可空/默认值/主键时，自动生成 SQLite 事务级安全重建表迁移脚本（`PRAGMA foreign_keys=OFF → BEGIN → 重建拷贝 → 恢复索引 → COMMIT`）并支持预览执行。
+- **SQLite 专属建表预设、快捷片段与真实外键 ER 图**：新增 SQLite 常用数据类型分组与一键字段预设（自增主键、时间戳、软删除、状态备注、JSON 扩展），自动解析 `PRAGMA foreign_key_list` 在 ER 图中以绿色实线绘制真实外键，并在 SQL 控制台与收藏夹内置 SQLite 常用诊断语句。
+- **SQLite 全工作台无缝复用**：完整支持点选建表/改表、内置模板自动转 SQLite 类型、JSON 反推建表、智能批量造数、表单 CRUD + 双击原地编辑 + 右键菜单 + 批量改列、JSON/CSV 批量导入导出、跨 SQLite 文件 Schema Diff、数据字典（MD/HTML）、SQL 备份恢复以及 4 语言实体代码生成。
+
+### Changed
+- **连接配置管理升级**：新建/编辑连接弹窗新增「SQLite (本地文件)」模式，提供「选择文件」与「新建 .db」双原生文件对话框按钮，并支持导出/导入包含 SQLite 路径的连接配置 JSON。
+- **多引擎统一判断重构**：抽象 `isRelationalType` / `toSqlDialect` 公共工具函数，统一侧边栏、顶栏面包屑、历史回填与 `Ctrl+K` 快捷命令面板对 MySQL / PostgreSQL / SQLite / Redis 四大引擎的标识与路由。
+
+### Fixed
+- **修复 `Ctrl+K` 命令面板执行非 MySQL SQL 收藏片段的路由问题**：修正 PostgreSQL 与 SQLite 收藏语句点击后正确回填至 SQL 控制台而非 Redis 控制台。
+
 ## [1.5.1] - 2026-12-20
 
 本小版本聚焦 **v1.5.0 核心特性的深度打磨与全链路闭环补强**，进一步完善 ER 真实外键识别、SQL 备份恢复闭环、表格右键快捷交互以及前端产物拆包性能。

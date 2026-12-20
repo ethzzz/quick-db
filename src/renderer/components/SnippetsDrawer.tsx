@@ -25,7 +25,7 @@ import { useAppStore } from '@renderer/store/useAppStore';
 
 interface SnippetsDrawerProps {
   open: boolean;
-  engine: 'mysql' | 'postgres' | 'redis';
+  engine: 'mysql' | 'postgres' | 'sqlite' | 'redis';
   initialContent?: string;
   onClose: () => void;
   onApply: (content: string) => void;

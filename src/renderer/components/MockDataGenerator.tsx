@@ -29,6 +29,7 @@ import {
   generateMockRows,
   inferMockRule,
 } from '@shared/mockGenerator';
+import { toSqlDialect } from '@shared/sqlBuilder';
 import { getApi, unwrap } from '@renderer/api/client';
 import { useAppStore } from '@renderer/store/useAppStore';
 import { SqlPreviewModal } from './SqlPreviewModal';
@@ -49,7 +50,7 @@ export const MockDataGenerator: React.FC = () => {
   } = useAppStore();
 
   const activeConn = connections.find((c) => c.id === activeConnectionId);
-  const dialect = activeConn?.type === 'postgres' ? 'postgres' : 'mysql';
+  const dialect = toSqlDialect(activeConn?.type);
   const [rules, setRules] = useState<MockFieldRule[]>([]);
   const [rowCount, setRowCount] = useState<number>(50);
   const [chunkSize, setChunkSize] = useState<number>(200);

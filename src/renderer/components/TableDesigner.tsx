@@ -43,10 +43,12 @@ import {
   MYSQL_TYPE_DEFAULT_LENGTH,
   PG_COLUMN_PRESETS,
   PG_COMMON_TYPES,
+  SQLITE_COLUMN_PRESETS,
+  SQLITE_COMMON_TYPES,
   TABLE_TEMPLATES,
 } from '@shared/templates';
 import { inferColumnsFromJson } from '@shared/schemaCodegen';
-import { buildAlterTableSql, buildCreateTableSql } from '@shared/sqlBuilder';
+import { buildAlterTableSql, buildCreateTableSql, toSqlDialect } from '@shared/sqlBuilder';
 import { getApi, unwrap } from '@renderer/api/client';
 import { useAppStore } from '@renderer/store/useAppStore';
 import { SqlPreviewModal } from './SqlPreviewModal';
@@ -59,15 +61,15 @@ function createBlankSchema(database: string, dialect: SqlDialect): TableSchema {
   return {
     database,
     name: '',
-    engine: dialect === 'postgres' ? 'public' : 'InnoDB',
-    charset: dialect === 'postgres' ? 'UTF8' : 'utf8mb4',
-    collation: dialect === 'postgres' ? '' : 'utf8mb4_unicode_ci',
+    engine: dialect === 'postgres' ? 'public' : dialect === 'sqlite' ? 'SQLite' : 'InnoDB',
+    charset: dialect === 'postgres' ? 'UTF8' : dialect === 'sqlite' ? 'UTF-8' : 'utf8mb4',
+    collation: dialect === 'mysql' ? 'utf8mb4_unicode_ci' : '',
     comment: '',
     columns: [
       {
         key: nextKey('col'),
         name: 'id',
-        type: dialect === 'postgres' ? 'BIGSERIAL' : 'BIGINT',
+        type: dialect === 'postgres' ? 'BIGSERIAL' : dialect === 'sqlite' ? 'INTEGER' : 'BIGINT',
         length: '',
         nullable: false,
         primaryKey: true,
@@ -105,9 +107,19 @@ export const TableDesigner: React.FC = () => {
   } = useAppStore();
 
   const activeConn = connections.find((c) => c.id === activeConnectionId);
-  const dialect: SqlDialect = activeConn?.type === 'postgres' ? 'postgres' : 'mysql';
-  const activePresets = dialect === 'postgres' ? PG_COLUMN_PRESETS : COLUMN_PRESETS;
-  const activeTypeGroups = dialect === 'postgres' ? PG_COMMON_TYPES : MYSQL_COMMON_TYPES;
+  const dialect: SqlDialect = toSqlDialect(activeConn?.type);
+  const activePresets =
+    dialect === 'postgres'
+      ? PG_COLUMN_PRESETS
+      : dialect === 'sqlite'
+        ? SQLITE_COLUMN_PRESETS
+        : COLUMN_PRESETS;
+  const activeTypeGroups =
+    dialect === 'postgres'
+      ? PG_COMMON_TYPES
+      : dialect === 'sqlite'
+        ? SQLITE_COMMON_TYPES
+        : MYSQL_COMMON_TYPES;
   const [draft, setDraft] = useState<TableSchema | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -214,8 +226,8 @@ export const TableDesigner: React.FC = () => {
           {
             key: nextKey('col'),
             name: '',
-            type: 'VARCHAR',
-            length: '64',
+            type: dialect === 'sqlite' ? 'TEXT' : 'VARCHAR',
+            length: dialect === 'sqlite' ? '' : '64',
             nullable: true,
             primaryKey: false,
             autoIncrement: false,
@@ -269,15 +281,30 @@ export const TableDesigner: React.FC = () => {
           key: nextKey('col'),
         };
       }
+      if (dialect === 'sqlite') {
+        let sqType = 'TEXT';
+        if (['BIGINT', 'INT', 'INTEGER', 'TINYINT', 'SMALLINT'].includes(c.type)) sqType = 'INTEGER';
+        else if (['DECIMAL', 'NUMERIC'].includes(c.type)) sqType = 'NUMERIC';
+        else if (['FLOAT', 'DOUBLE', 'REAL'].includes(c.type)) sqType = 'REAL';
+        else if (['DATETIME', 'TIMESTAMP', 'DATE'].includes(c.type)) sqType = 'TEXT';
+        return {
+          ...c,
+          type: sqType,
+          length: '',
+          unsigned: false,
+          onUpdateCurrentTimestamp: false,
+          key: nextKey('col'),
+        };
+      }
       return { ...c, key: nextKey('col') };
     });
 
     setDraft({
       database: activeDatabase,
       name: tpl.tableName,
-      engine: dialect === 'postgres' ? 'public' : 'InnoDB',
-      charset: dialect === 'postgres' ? 'UTF8' : 'utf8mb4',
-      collation: dialect === 'postgres' ? '' : 'utf8mb4_unicode_ci',
+      engine: dialect === 'postgres' ? 'public' : dialect === 'sqlite' ? 'SQLite' : 'InnoDB',
+      charset: dialect === 'postgres' ? 'UTF8' : dialect === 'sqlite' ? 'UTF-8' : 'utf8mb4',
+      collation: dialect === 'mysql' ? 'utf8mb4_unicode_ci' : '',
       comment: tpl.comment,
       columns: mappedColumns,
       indexes: tpl.indexes.map((i) => ({ ...i, key: nextKey('idx'), columns: [...i.columns] })),
@@ -559,6 +586,19 @@ export const TableDesigner: React.FC = () => {
                 />
               </Col>
             </>
+          ) : dialect === 'sqlite' ? (
+            <Col span={9}>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                SQLite 信息
+              </Typography.Text>
+              <div style={{ marginTop: 8 }}>
+                <Space size={6}>
+                  <Tag color="cyan">SQLite</Tag>
+                  <Tag>本地文件库 ({activeDatabase})</Tag>
+                  <Tag>UTF-8</Tag>
+                </Space>
+              </div>
+            </Col>
           ) : (
             <Col span={9}>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>

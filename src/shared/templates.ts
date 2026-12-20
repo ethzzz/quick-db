@@ -16,6 +16,11 @@ export const PG_COMMON_TYPES = [
   { group: 'JSON / UUID / 二进制', types: ['JSONB', 'JSON', 'UUID', 'BYTEA'] },
 ] as const;
 
+export const SQLITE_COMMON_TYPES = [
+  { group: '核心存储类型', types: ['INTEGER', 'TEXT', 'REAL', 'NUMERIC', 'BLOB'] },
+  { group: '常用语义类型', types: ['BOOLEAN', 'DATETIME', 'DATE', 'JSON'] },
+] as const;
+
 export const MYSQL_TYPE_DEFAULT_LENGTH: Record<string, string> = {
   BIGINT: '',
   INT: '',
@@ -309,6 +314,120 @@ export const PG_COLUMN_PRESETS: ColumnPreset[] = [
         defaultValue: "'{}'::jsonb",
         defaultExpression: true,
         comment: '扩展JSONB元数据',
+      },
+    ],
+  },
+];
+
+export const SQLITE_COLUMN_PRESETS: ColumnPreset[] = [
+  {
+    id: 'sqlite_pk_int',
+    label: '+ 自增主键 id',
+    description: 'INTEGER PRIMARY KEY AUTOINCREMENT',
+    columns: [
+      {
+        name: 'id',
+        type: 'INTEGER',
+        length: '',
+        nullable: false,
+        primaryKey: true,
+        autoIncrement: true,
+        unsigned: false,
+        comment: '主键ID',
+      },
+    ],
+  },
+  {
+    id: 'sqlite_timestamps',
+    label: '+ 创建/更新时间',
+    description: 'created_at & updated_at (TEXT / CURRENT_TIMESTAMP)',
+    columns: [
+      {
+        name: 'created_at',
+        type: 'TEXT',
+        length: '',
+        nullable: false,
+        primaryKey: false,
+        autoIncrement: false,
+        unsigned: false,
+        defaultValue: 'CURRENT_TIMESTAMP',
+        defaultExpression: true,
+        comment: '创建时间',
+      },
+      {
+        name: 'updated_at',
+        type: 'TEXT',
+        length: '',
+        nullable: false,
+        primaryKey: false,
+        autoIncrement: false,
+        unsigned: false,
+        defaultValue: 'CURRENT_TIMESTAMP',
+        defaultExpression: true,
+        comment: '更新时间',
+      },
+    ],
+  },
+  {
+    id: 'sqlite_soft_delete',
+    label: '+ 软删除 deleted_at',
+    description: '可空 TEXT 软删时间',
+    columns: [
+      {
+        name: 'deleted_at',
+        type: 'TEXT',
+        length: '',
+        nullable: true,
+        primaryKey: false,
+        autoIncrement: false,
+        unsigned: false,
+        comment: '软删除时间',
+      },
+    ],
+  },
+  {
+    id: 'sqlite_status_remark',
+    label: '+ 状态与备注',
+    description: 'status INTEGER + remark TEXT',
+    columns: [
+      {
+        name: 'status',
+        type: 'INTEGER',
+        length: '',
+        nullable: false,
+        primaryKey: false,
+        autoIncrement: false,
+        unsigned: false,
+        defaultValue: '1',
+        comment: '状态：0禁用 1启用',
+      },
+      {
+        name: 'remark',
+        type: 'TEXT',
+        length: '',
+        nullable: true,
+        primaryKey: false,
+        autoIncrement: false,
+        unsigned: false,
+        comment: '备注说明',
+      },
+    ],
+  },
+  {
+    id: 'sqlite_meta_json',
+    label: '+ JSON 扩展字段',
+    description: 'TEXT 存储 JSON 扩展属性',
+    columns: [
+      {
+        name: 'metadata',
+        type: 'JSON',
+        length: '',
+        nullable: true,
+        primaryKey: false,
+        autoIncrement: false,
+        unsigned: false,
+        defaultValue: '{}',
+        comment: 'JSON 扩展元数据',
       },
     ],
   },

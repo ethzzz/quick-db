@@ -31,6 +31,18 @@ const STARTER_SNIPPETS: Omit<SnippetItem, 'id' | 'createdAt'>[] = [
     description: '定位耗时命令',
     content: 'SLOWLOG GET 10',
   },
+  {
+    title: '查看 SQLite 所有表与建表 DDL',
+    engine: 'sqlite',
+    description: '列出 sqlite_master 中全部业务表定义',
+    content: "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;",
+  },
+  {
+    title: '检查 SQLite 数据库完整性',
+    engine: 'sqlite',
+    description: '执行 PRAGMA integrity_check 排查文件损坏',
+    content: 'PRAGMA integrity_check;',
+  },
 ];
 
 function getSnippetsPath(): string {

@@ -23,6 +23,7 @@ const api: QuickDbApi = {
     getAppInfo: () => ipcRenderer.invoke('system:getAppInfo'),
     openDataDir: () => ipcRenderer.invoke('system:openDataDir'),
     pickPrivateKeyFile: () => ipcRenderer.invoke('system:pickPrivateKeyFile'),
+    pickSqliteFile: (mode) => ipcRenderer.invoke('system:pickSqliteFile', mode),
     saveTextFile: (req) => ipcRenderer.invoke('system:saveTextFile', req),
     pickSqlFile: () => ipcRenderer.invoke('system:pickSqlFile'),
   },

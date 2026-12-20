@@ -20,6 +20,7 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { EnvironmentTag, OperationCategory, OperationLog } from '@shared/types';
+import { isRelationalType } from '@shared/sqlBuilder';
 import { getApi, unwrap } from '@renderer/api/client';
 import { useAppStore } from '@renderer/store/useAppStore';
 
@@ -87,8 +88,8 @@ export const OperationHistory: React.FC = () => {
       replayInRedisConsole(cleaned || log.sql);
       message.success('已回填到 Redis 命令控制台');
     } else {
-      if (activeConn?.type !== 'mysql' && activeConn?.type !== 'postgres') {
-        message.warning('请先在左侧切换到 MySQL 或 PostgreSQL 连接后再回填执行 SQL');
+      if (!isRelationalType(activeConn?.type)) {
+        message.warning('请先在左侧切换到 MySQL、PostgreSQL 或 SQLite 连接后再回填执行 SQL');
         return;
       }
       replayInSqlConsole(log.sql);

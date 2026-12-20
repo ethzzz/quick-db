@@ -26,7 +26,8 @@ export function buildMarkdownDictionary(
   dialect: SqlDialect = 'mysql'
 ): string {
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-  const engineLabel = dialect === 'postgres' ? 'PostgreSQL' : 'MySQL';
+  const engineLabel =
+    dialect === 'postgres' ? 'PostgreSQL' : dialect === 'sqlite' ? 'SQLite' : 'MySQL';
   const lines: string[] = [
     `# 数据库数据字典：${database}`,
     '',
@@ -92,7 +93,8 @@ export function buildHtmlDictionary(
   dialect: SqlDialect = 'mysql'
 ): string {
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-  const engineLabel = dialect === 'postgres' ? 'PostgreSQL' : 'MySQL';
+  const engineLabel =
+    dialect === 'postgres' ? 'PostgreSQL' : dialect === 'sqlite' ? 'SQLite' : 'MySQL';
 
   const navItems = schemas
     .map(

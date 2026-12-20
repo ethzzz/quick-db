@@ -25,6 +25,7 @@ import {
   SwapOutlined,
 } from '@ant-design/icons';
 import type { DatabaseInfo, EnvironmentTag, SqlDialect } from '@shared/types';
+import { toSqlDialect } from '@shared/sqlBuilder';
 import {
   diffDatabaseSchemas,
   type DatabaseDiffReport,
@@ -60,7 +61,7 @@ export const SchemaDiffPanel: React.FC = () => {
   } = useAppStore();
 
   const activeConn = connections.find((c) => c.id === activeConnectionId);
-  const dialect: SqlDialect = activeConn?.type === 'postgres' ? 'postgres' : 'mysql';
+  const dialect: SqlDialect = toSqlDialect(activeConn?.type);
 
   // Only list connections matching current engine (MySQL <-> MySQL, PostgreSQL <-> PostgreSQL)
   const compatibleConns = useMemo(
@@ -251,7 +252,7 @@ export const SchemaDiffPanel: React.FC = () => {
   if (!activeConnectionId) {
     return (
       <div className="card-panel">
-        <Empty description="请先选择 MySQL 或 PostgreSQL 连接" />
+        <Empty description="请先选择 MySQL、PostgreSQL 或 SQLite 连接" />
       </div>
     );
   }

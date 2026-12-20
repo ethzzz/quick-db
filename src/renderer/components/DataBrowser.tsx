@@ -46,6 +46,7 @@ import {
   buildDeleteRowsSql,
   buildInsertRowSql,
   buildUpdateRowSql,
+  toSqlDialect,
 } from '@shared/sqlBuilder';
 import { getApi, unwrap } from '@renderer/api/client';
 import { useAppStore } from '@renderer/store/useAppStore';
@@ -116,7 +117,7 @@ export const DataBrowser: React.FC = () => {
   } = useAppStore();
 
   const activeConn = connections.find((c) => c.id === activeConnectionId);
-  const dialect = activeConn?.type === 'postgres' ? 'postgres' : 'mysql';
+  const dialect = toSqlDialect(activeConn?.type);
 
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
   const [columns, setColumns] = useState<string[]>([]);

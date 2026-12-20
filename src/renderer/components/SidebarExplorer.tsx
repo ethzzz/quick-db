@@ -40,7 +40,7 @@ import {
 import type { ConnectionProfile, EnvironmentTag, RedisKeySummary, RedisKeyType, TableSummary } from '@shared/types';
 import { buildRedisPrefixTree, type RedisTreeNode } from '@shared/exportHelpers';
 import { formatTtl } from '@shared/redisHelpers';
-import { qualifyTable } from '@shared/sqlBuilder';
+import { isRelationalType, qualifyTable, toSqlDialect } from '@shared/sqlBuilder';
 import { getApi, unwrap } from '@renderer/api/client';
 import { useAppStore } from '@renderer/store/useAppStore';
 import { SqlPreviewModal } from './SqlPreviewModal';
@@ -157,8 +157,8 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
   };
 
   const activeConn = connections.find((c) => c.id === activeConnectionId) ?? null;
-  const isRelational = activeConn?.type === 'mysql' || activeConn?.type === 'postgres';
-  const sqlDialect = activeConn?.type === 'postgres' ? 'postgres' : 'mysql';
+  const isRelational = isRelationalType(activeConn?.type);
+  const sqlDialect = toSqlDialect(activeConn?.type);
 
   const visibleDatabases = useMemo(() => {
     return showSystemDbs ? databases : databases.filter((d) => !SYSTEM_DBS.has(d.name));
@@ -232,7 +232,11 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
     if (!activeConnectionId || !activeDatabase) return;
     const fullTable = qualifyTable(activeDatabase, table.name, sqlDialect);
     const sql =
-      action === 'DROP' ? `DROP TABLE ${fullTable};` : `TRUNCATE TABLE ${fullTable};`;
+      action === 'DROP'
+        ? `DROP TABLE ${fullTable};`
+        : sqlDialect === 'sqlite'
+          ? `DELETE FROM ${fullTable};`
+          : `TRUNCATE TABLE ${fullTable};`;
     setPendingDangerTable({ table, action, sql });
   };
 
@@ -274,13 +278,20 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
     }
     const srcFull = qualifyTable(activeDatabase, cloneTableTarget.table.name, sqlDialect);
     const dstFull = qualifyTable(activeDatabase, targetName, sqlDialect);
-    const createLike =
-      sqlDialect === 'postgres'
-        ? `CREATE TABLE ${dstFull} (LIKE ${srcFull} INCLUDING ALL);`
-        : `CREATE TABLE ${dstFull} LIKE ${srcFull};`;
-    const sql = cloneTableTarget.withData
-      ? `${createLike}\nINSERT INTO ${dstFull} SELECT * FROM ${srcFull};`
-      : createLike;
+    let sql: string;
+    if (sqlDialect === 'sqlite') {
+      sql = cloneTableTarget.withData
+        ? `CREATE TABLE ${dstFull} AS SELECT * FROM ${srcFull};`
+        : `CREATE TABLE ${dstFull} AS SELECT * FROM ${srcFull} WHERE 1 = 0;`;
+    } else {
+      const createLike =
+        sqlDialect === 'postgres'
+          ? `CREATE TABLE ${dstFull} (LIKE ${srcFull} INCLUDING ALL);`
+          : `CREATE TABLE ${dstFull} LIKE ${srcFull};`;
+      sql = cloneTableTarget.withData
+        ? `${createLike}\nINSERT INTO ${dstFull} SELECT * FROM ${srcFull};`
+        : createLike;
+    }
 
     setCloningTable(true);
     try {
@@ -522,11 +533,17 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
                   )}
                   <Tag
                     color={
-                      c.type === 'mysql' ? 'geekblue' : c.type === 'postgres' ? 'purple' : 'volcano'
+                      c.type === 'mysql'
+                        ? 'geekblue'
+                        : c.type === 'postgres'
+                          ? 'purple'
+                          : c.type === 'sqlite'
+                            ? 'cyan'
+                            : 'volcano'
                     }
                     style={{ margin: 0 }}
                   >
-                    {c.type === 'postgres' ? 'PG' : c.type.toUpperCase()}
+                    {c.type === 'postgres' ? 'PG' : c.type === 'sqlite' ? 'SQLITE' : c.type.toUpperCase()}
                   </Tag>
                   <Tag color={ENV_COLOR[c.env]} style={{ margin: 0 }}>
                     {c.env}
@@ -548,9 +565,23 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
               color: 'var(--text-muted)',
             }}
           >
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {activeConn.ssh?.enabled ? `SSH→ ${activeConn.host}:${activeConn.port}` : `${activeConn.host}:${activeConn.port}`}
-            </span>
+            <Tooltip
+              title={
+                activeConn.type === 'sqlite'
+                  ? activeConn.filePath || ''
+                  : activeConn.ssh?.enabled
+                    ? `SSH→ ${activeConn.host}:${activeConn.port}`
+                    : `${activeConn.host}:${activeConn.port}`
+              }
+            >
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {activeConn.type === 'sqlite'
+                  ? (activeConn.filePath || '').split(/[\\/]/).pop() || 'SQLite 本地文件'
+                  : activeConn.ssh?.enabled
+                    ? `SSH→ ${activeConn.host}:${activeConn.port}`
+                    : `${activeConn.host}:${activeConn.port}`}
+              </span>
+            </Tooltip>
             <Space size={2}>
               <Tooltip title="复制此连接">
                 <Button
@@ -624,21 +655,23 @@ export const SidebarExplorer: React.FC<SidebarExplorerProps> = ({
                   />
                 </Tooltip>
               )}
-              <Tooltip title="新建数据库">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<PlusOutlined />}
-                  onClick={() => {
-                    dbForm.setFieldsValue({
-                      name: '',
-                      charset: sqlDialect === 'postgres' ? 'UTF8' : 'utf8mb4',
-                      collation: 'utf8mb4_unicode_ci',
-                    });
-                    setCreateDbOpen(true);
-                  }}
-                />
-              </Tooltip>
+              {activeConn?.type !== 'sqlite' && (
+                <Tooltip title="新建数据库">
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<PlusOutlined />}
+                    onClick={() => {
+                      dbForm.setFieldsValue({
+                        name: '',
+                        charset: sqlDialect === 'postgres' ? 'UTF8' : 'utf8mb4',
+                        collation: 'utf8mb4_unicode_ci',
+                      });
+                      setCreateDbOpen(true);
+                    }}
+                  />
+                </Tooltip>
+              )}
               <Tooltip title="刷新库列表">
                 <Button
                   type="text"

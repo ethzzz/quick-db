@@ -12,6 +12,7 @@ import {
   TableOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
+import { isRelationalType } from '@shared/sqlBuilder';
 import { useAppStore } from '@renderer/store/useAppStore';
 
 interface CommandPaletteModalProps {
@@ -80,7 +81,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       {
         id: 'act:new-conn',
         group: '快捷操作',
-        label: '新建 MySQL / Redis 连接',
+        label: '新建 MySQL / PostgreSQL / SQLite / Redis 连接',
         subLabel: '快捷键 Ctrl+N',
         icon: <PlusOutlined />,
         action: onOpenNewConnection,
@@ -103,7 +104,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       }
     );
 
-    if ((activeConn?.type === 'mysql' || activeConn?.type === 'postgres') && activeDatabase) {
+    if (isRelationalType(activeConn?.type) && activeDatabase) {
       list.push(
         {
           id: 'act:create-table',
@@ -162,8 +163,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       );
     }
 
-    // 2. Tables in active MySQL / PostgreSQL database
-    if (activeConn?.type === 'mysql' || activeConn?.type === 'postgres') {
+    // 2. Tables in active MySQL / PostgreSQL / SQLite database
+    if (isRelationalType(activeConn?.type)) {
       for (const t of tables) {
         list.push({
           id: `tbl:${t.name}`,
@@ -214,11 +215,11 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         label: s.title,
         subLabel: s.content.slice(0, 60),
         tag: s.engine.toUpperCase(),
-        tagColor: s.engine === 'mysql' ? 'cyan' : 'volcano',
+        tagColor: s.engine === 'redis' ? 'volcano' : 'cyan',
         icon: <BookOutlined />,
         action: () => {
-          if (s.engine === 'mysql') replayInSqlConsole(s.content);
-          else replayInRedisConsole(s.content);
+          if (s.engine === 'redis') replayInRedisConsole(s.content);
+          else replayInSqlConsole(s.content);
         },
       });
     }
@@ -229,9 +230,16 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         id: `conn:${c.id}`,
         group: '切换数据源连接',
         label: c.name,
-        subLabel: `${c.host}:${c.port}`,
+        subLabel: c.type === 'sqlite' ? c.filePath || '本地 SQLite 文件' : `${c.host}:${c.port}`,
         tag: `${c.type.toUpperCase()} · ${c.env}`,
-        tagColor: c.type === 'mysql' ? 'geekblue' : 'volcano',
+        tagColor:
+          c.type === 'mysql'
+            ? 'geekblue'
+            : c.type === 'postgres'
+              ? 'purple'
+              : c.type === 'sqlite'
+                ? 'cyan'
+                : 'volcano',
         icon: <DatabaseOutlined />,
         action: () => void selectConnection(c.id),
       });

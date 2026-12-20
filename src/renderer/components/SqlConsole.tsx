@@ -20,7 +20,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import type { ExecuteSqlResult } from '@shared/types';
-import { qualifyTable } from '@shared/sqlBuilder';
+import { qualifyTable, toSqlDialect } from '@shared/sqlBuilder';
 import { getApi, unwrap } from '@renderer/api/client';
 import { useAppStore } from '@renderer/store/useAppStore';
 import { SnippetsDrawer } from './SnippetsDrawer';
@@ -40,9 +40,13 @@ export const SqlConsole: React.FC = () => {
   } = useAppStore();
 
   const activeConn = connections.find((c) => c.id === activeConnectionId);
-  const dialect = activeConn?.type === 'postgres' ? 'postgres' : 'mysql';
+  const dialect = toSqlDialect(activeConn?.type);
 
-  const [sql, setSql] = useState('SELECT NOW() AS server_time, VERSION() AS db_version;');
+  const [sql, setSql] = useState(
+    dialect === 'sqlite'
+      ? "SELECT sqlite_version() AS sqlite_version, datetime('now', 'localtime') AS local_time;"
+      : 'SELECT NOW() AS server_time, VERSION() AS db_version;'
+  );
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<ExecuteSqlResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -61,7 +65,7 @@ export const SqlConsole: React.FC = () => {
   if (!activeConnectionId) {
     return (
       <div className="card-panel">
-        <Empty description="请先在左侧选择一个 MySQL / PostgreSQL 连接后使用 SQL 控制台" />
+        <Empty description="请先在左侧选择一个 MySQL / PostgreSQL / SQLite 连接后使用 SQL 控制台" />
       </div>
     );
   }
@@ -156,9 +160,9 @@ export const SqlConsole: React.FC = () => {
   const fullTable =
     activeDatabase && activeTable
       ? qualifyTable(activeDatabase, activeTable, dialect)
-      : dialect === 'postgres'
-        ? '"your_table"'
-        : '`your_table`';
+      : dialect === 'mysql'
+        ? '`your_table`'
+        : '"your_table"';
 
   return (
     <Space direction="vertical" style={{ width: '100%' }} size={12}>
@@ -196,6 +200,31 @@ export const SqlConsole: React.FC = () => {
                   onClick={() => applySnippet(`SHOW INDEX FROM ${fullTable};`)}
                 >
                   查看索引
+                </Button>
+              </>
+            ) : dialect === 'sqlite' ? (
+              <>
+                <Button
+                  size="small"
+                  onClick={() =>
+                    applySnippet(
+                      `SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;`
+                    )
+                  }
+                >
+                  查看全部建表 DDL
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() =>
+                    applySnippet(
+                      activeTable
+                        ? `PRAGMA table_info(${fullTable});`
+                        : `SELECT sqlite_version() AS sqlite_version;`
+                    )
+                  }
+                >
+                  表结构 PRAGMA
                 </Button>
               </>
             ) : (
@@ -272,7 +301,7 @@ export const SqlConsole: React.FC = () => {
               void handleRun();
             }
           }}
-          placeholder={`输入任意 ${dialect === 'postgres' ? 'PostgreSQL' : 'MySQL'} 语句，支持多条语句以分号分隔，或点击右上角「导入 .sql 文件」执行备份恢复...`}
+          placeholder={`输入任意 ${dialect === 'postgres' ? 'PostgreSQL' : dialect === 'sqlite' ? 'SQLite' : 'MySQL'} 语句，支持多条语句以分号分隔，或点击右上角「导入 .sql 文件」执行备份恢复...`}
           style={{
             fontFamily: "'Cascadia Code', Consolas, monospace",
             fontSize: 13,

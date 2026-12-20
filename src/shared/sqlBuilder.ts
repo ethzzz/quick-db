@@ -1,10 +1,133 @@
 import type {
   ColumnDef,
+  DataSourceType,
   FilterCondition,
   IndexDef,
   SqlDialect,
   TableSchema,
 } from './types';
+
+export function isRelationalType(type?: DataSourceType): boolean {
+  return type === 'mysql' || type === 'postgres' || type === 'sqlite';
+}
+
+export function toSqlDialect(type?: DataSourceType): SqlDialect {
+  if (type === 'postgres') return 'postgres';
+  if (type === 'sqlite') return 'sqlite';
+  return 'mysql';
+}
+
+/**
+ * Splits a multi-statement SQL script into individual executable statements,
+ * respecting single/double/backtick quotes and `--` / `/* *\/` comments.
+ */
+export function splitSqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let buf = '';
+  let inSingle = false;
+  let inDouble = false;
+  let inBacktick = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    if (inLineComment) {
+      buf += ch;
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      buf += ch;
+      if (ch === '*' && next === '/') {
+        buf += next;
+        i += 1;
+        inBlockComment = false;
+      }
+      continue;
+    }
+    if (inSingle) {
+      buf += ch;
+      if (ch === "'" && next === "'") {
+        buf += next;
+        i += 1;
+      } else if (ch === '\\' && next) {
+        buf += next;
+        i += 1;
+      } else if (ch === "'") {
+        inSingle = false;
+      }
+      continue;
+    }
+    if (inDouble) {
+      buf += ch;
+      if (ch === '"' && next === '"') {
+        buf += next;
+        i += 1;
+      } else if (ch === '"') {
+        inDouble = false;
+      }
+      continue;
+    }
+    if (inBacktick) {
+      buf += ch;
+      if (ch === '`' && next === '`') {
+        buf += next;
+        i += 1;
+      } else if (ch === '`') {
+        inBacktick = false;
+      }
+      continue;
+    }
+
+    if (ch === '-' && next === '-') {
+      inLineComment = true;
+      buf += ch + next;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      buf += ch + next;
+      i += 1;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      buf += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      buf += ch;
+      continue;
+    }
+    if (ch === '`') {
+      inBacktick = true;
+      buf += ch;
+      continue;
+    }
+    if (ch === ';') {
+      const trimmed = buf.trim();
+      if (trimmed) statements.push(trimmed);
+      buf = '';
+      continue;
+    }
+    buf += ch;
+  }
+
+  const tail = buf.trim();
+  if (tail) statements.push(tail);
+  return statements.filter((s) => {
+    const stripped = s
+      .replace(/--[^\n]*/g, '')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .trim();
+    return stripped.length > 0;
+  });
+}
 
 const NUMERIC_TYPES = new Set([
   'TINYINT',
@@ -38,7 +161,7 @@ const EXPRESSION_DEFAULTS = new Set([
 ]);
 
 export function quoteId(identifier: string, dialect: SqlDialect = 'mysql'): string {
-  if (dialect === 'postgres') {
+  if (dialect === 'postgres' || dialect === 'sqlite') {
     return `"${identifier.replace(/"/g, '""')}"`;
   }
   return `\`${identifier.replace(/`/g, '``')}\``;
@@ -49,6 +172,12 @@ export function qualifyTable(
   table: string,
   dialect: SqlDialect = 'mysql'
 ): string {
+  if (dialect === 'sqlite') {
+    if (database && database !== 'main') {
+      return `${quoteId(database, 'sqlite')}.${quoteId(table, 'sqlite')}`;
+    }
+    return quoteId(table, 'sqlite');
+  }
   if (dialect === 'postgres') {
     if (table.includes('.')) {
       const [schema, tbl] = table.split('.', 2);
@@ -60,7 +189,7 @@ export function qualifyTable(
 }
 
 export function escapeSqlString(value: string, dialect: SqlDialect = 'mysql'): string {
-  if (dialect === 'postgres') {
+  if (dialect === 'postgres' || dialect === 'sqlite') {
     return `'${value.replace(/'/g, "''")}'`;
   }
   return `'${value
@@ -114,6 +243,28 @@ export function formatColumnType(col: ColumnDef, dialect: SqlDialect = 'mysql'):
   let baseType = col.type.trim().toUpperCase();
   const len = col.length?.trim();
 
+  if (dialect === 'sqlite') {
+    if (col.primaryKey && col.autoIncrement) {
+      return 'INTEGER';
+    }
+    if (['BIGINT', 'INT', 'TINYINT', 'SMALLINT', 'MEDIUMINT', 'BIGSERIAL', 'SERIAL', 'SMALLSERIAL'].includes(baseType)) {
+      return 'INTEGER';
+    }
+    if (['DOUBLE', 'DOUBLE PRECISION', 'FLOAT'].includes(baseType)) {
+      return 'REAL';
+    }
+    if (baseType === 'DECIMAL') {
+      return 'NUMERIC';
+    }
+    if (['MEDIUMTEXT', 'LONGTEXT', 'CHAR', 'VARCHAR', 'JSONB', 'UUID', 'TIMESTAMPTZ'].includes(baseType)) {
+      return 'TEXT';
+    }
+    if (baseType === 'BYTEA' || baseType === 'VARBINARY') {
+      return 'BLOB';
+    }
+    return baseType || 'TEXT';
+  }
+
   if (dialect === 'postgres') {
     if (col.autoIncrement && !baseType.includes('SERIAL')) {
       if (baseType === 'BIGINT') baseType = 'BIGSERIAL';
@@ -141,8 +292,39 @@ export function formatColumnType(col: ColumnDef, dialect: SqlDialect = 'mysql'):
   return typePart;
 }
 
-export function formatColumnDefinition(col: ColumnDef, dialect: SqlDialect = 'mysql'): string {
+export function formatColumnDefinition(
+  col: ColumnDef,
+  dialect: SqlDialect = 'mysql',
+  opts?: { inlinePrimaryKey?: boolean }
+): string {
   const parts: string[] = [quoteId(col.name.trim(), dialect), formatColumnType(col, dialect)];
+
+  if (dialect === 'sqlite') {
+    if (opts?.inlinePrimaryKey && col.primaryKey) {
+      parts.push(col.autoIncrement ? 'PRIMARY KEY AUTOINCREMENT' : 'PRIMARY KEY');
+    }
+    if (!col.nullable) {
+      parts.push('NOT NULL');
+    }
+    if (!col.autoIncrement && col.defaultValue !== undefined && col.defaultValue !== '') {
+      const trimmed = col.defaultValue.trim();
+      const upper = trimmed.toUpperCase();
+      if (upper === 'NULL') {
+        if (col.nullable) parts.push('DEFAULT NULL');
+      } else if (col.defaultExpression || EXPRESSION_DEFAULTS.has(upper)) {
+        if (upper === 'CURRENT_TIMESTAMP' || upper === 'CURRENT_DATE' || upper === 'CURRENT_TIME') {
+          parts.push(`DEFAULT ${upper}`);
+        } else if (trimmed.startsWith('(') && trimmed.endsWith(')')) {
+          parts.push(`DEFAULT ${trimmed}`);
+        } else {
+          parts.push(`DEFAULT (${trimmed})`);
+        }
+      } else {
+        parts.push(`DEFAULT ${formatSqlLiteral(col.defaultValue, col.type, 'sqlite')}`);
+      }
+    }
+    return parts.join(' ');
+  }
 
   parts.push(col.nullable ? 'NULL' : 'NOT NULL');
 
@@ -239,17 +421,43 @@ export function buildCreateTableSql(
     };
   }
 
-  const lines: string[] = validColumns.map((col) => `  ${formatColumnDefinition(col, dialect)}`);
-  const pkCols = validColumns
-    .filter((c) => c.primaryKey)
-    .map((c) => quoteId(c.name.trim(), dialect));
-  if (pkCols.length > 0) {
+  const pkColDefs = validColumns.filter((c) => c.primaryKey);
+  const sqliteInlineAutoPk =
+    dialect === 'sqlite' && pkColDefs.length === 1 && pkColDefs[0].autoIncrement;
+
+  const lines: string[] = validColumns.map(
+    (col) =>
+      `  ${formatColumnDefinition(col, dialect, {
+        inlinePrimaryKey: sqliteInlineAutoPk && col.primaryKey,
+      })}`
+  );
+  const pkCols = pkColDefs.map((c) => quoteId(c.name.trim(), dialect));
+  if (pkCols.length > 0 && !sqliteInlineAutoPk) {
     lines.push(`  PRIMARY KEY (${pkCols.join(', ')})`);
-  } else {
+  } else if (pkCols.length === 0) {
     warnings.push('当前表未设置主键（建议设置自增主键 id 以方便后续行级编辑）');
   }
 
   const fullTable = qualifyTable(schema.database, schema.name.trim(), dialect);
+
+  if (dialect === 'sqlite') {
+    const statements: string[] = [`CREATE TABLE ${fullTable} (\n${lines.join(',\n')}\n);`];
+    for (const idx of schema.indexes) {
+      if (idx.name.trim() && idx.columns.length > 0) {
+        const cols = idx.columns.map((c) => quoteId(c, 'sqlite')).join(', ');
+        const unique = idx.type === 'UNIQUE' ? 'UNIQUE ' : '';
+        statements.push(
+          `CREATE ${unique}INDEX ${quoteId(idx.name.trim(), 'sqlite')} ON ${fullTable} (${cols});`
+        );
+      }
+    }
+    return {
+      sql: statements.join('\n'),
+      rollbackHint: `DROP TABLE IF EXISTS ${fullTable};`,
+      hasChanges: true,
+      warnings,
+    };
+  }
 
   if (dialect === 'postgres') {
     const statements: string[] = [`CREATE TABLE ${fullTable} (\n${lines.join(',\n')}\n);`];
@@ -461,6 +669,187 @@ function buildPgAlterTableSql(original: TableSchema, next: TableSchema): Generat
   };
 }
 
+function buildSqliteAlterTableSql(original: TableSchema, next: TableSchema): GeneratedDdl {
+  const stmts: string[] = [];
+  const rollbackStmts: string[] = [];
+  const warnings: string[] = [];
+  const origTable = qualifyTable(original.database, original.name, 'sqlite');
+  const targetName = next.name.trim() || original.name;
+  const nextTable = qualifyTable(next.database, targetName, 'sqlite');
+
+  const origColsByName = new Map(original.columns.map((c) => [c.name, c]));
+  const nextOrigNames = new Set(
+    next.columns.filter((c) => c.originalName).map((c) => c.originalName as string)
+  );
+
+  // Check if any existing column changed type / nullability / default / PK (requires SQLite table rebuild)
+  const origPks = original.columns.filter((c) => c.primaryKey).map((c) => c.name);
+  const nextPks = next.columns.filter((c) => c.primaryKey && c.name.trim()).map((c) => c.name.trim());
+  let needsTableRebuild = origPks.join(',') !== nextPks.join(',');
+
+  if (!needsTableRebuild) {
+    for (const col of next.columns) {
+      if (!col.name.trim() || !col.originalName) continue;
+      const origCol = origColsByName.get(col.originalName);
+      if (!origCol) continue;
+      const origType = formatColumnType(origCol, 'sqlite');
+      const nextType = formatColumnType(col, 'sqlite');
+      if (
+        origType !== nextType ||
+        origCol.nullable !== col.nullable ||
+        origCol.autoIncrement !== col.autoIncrement ||
+        (origCol.defaultValue ?? '') !== (col.defaultValue ?? '')
+      ) {
+        needsTableRebuild = true;
+        break;
+      }
+    }
+  }
+
+  if (needsTableRebuild) {
+    const tmpName = `__quickdb_rebuild_${targetName}`;
+    const tmpSchema: TableSchema = {
+      ...next,
+      name: tmpName,
+      indexes: [],
+    };
+    const tmpCreate = buildCreateTableSql(tmpSchema, 'sqlite');
+    const tmpTable = qualifyTable(next.database, tmpName, 'sqlite');
+
+    // Map columns that can be copied from original -> new table
+    const dstCols: string[] = [];
+    const srcExprs: string[] = [];
+    for (const col of next.columns) {
+      if (!col.name.trim()) continue;
+      const origCol = col.originalName ? origColsByName.get(col.originalName) : undefined;
+      if (origCol) {
+        dstCols.push(quoteId(col.name.trim(), 'sqlite'));
+        srcExprs.push(quoteId(origCol.name, 'sqlite'));
+      }
+    }
+
+    const rebuildLines: string[] = [
+      'PRAGMA foreign_keys = OFF;',
+      'BEGIN TRANSACTION;',
+      tmpCreate.sql,
+    ];
+    if (dstCols.length > 0) {
+      rebuildLines.push(
+        `INSERT INTO ${tmpTable} (${dstCols.join(', ')}) SELECT ${srcExprs.join(', ')} FROM ${origTable};`
+      );
+    }
+    rebuildLines.push(`DROP TABLE ${origTable};`);
+    rebuildLines.push(`ALTER TABLE ${tmpTable} RENAME TO ${quoteId(targetName, 'sqlite')};`);
+    for (const idx of next.indexes) {
+      if (idx.name.trim() && idx.columns.length > 0) {
+        const cols = idx.columns.map((c) => quoteId(c, 'sqlite')).join(', ');
+        const unique = idx.type === 'UNIQUE' ? 'UNIQUE ' : '';
+        rebuildLines.push(
+          `CREATE ${unique}INDEX ${quoteId(idx.name.trim(), 'sqlite')} ON ${nextTable} (${cols});`
+        );
+      }
+    }
+    rebuildLines.push('COMMIT;', 'PRAGMA foreign_keys = ON;');
+
+    warnings.push(
+      'SQLite 不支持直接修改已有列的类型/可空/默认值/主键，QuickDB 已自动生成安全的事务级重建迁移脚本。'
+    );
+    for (const origCol of original.columns) {
+      if (!nextOrigNames.has(origCol.name)) {
+        warnings.push(`将删除字段 "${origCol.name}"，该列现有数据将不可恢复`);
+      }
+    }
+    return {
+      sql: rebuildLines.join('\n'),
+      rollbackHint: `-- 重建迁移在事务内原子执行；如需还原请使用执行前导出的 .sql 备份文件`,
+      hasChanges: true,
+      warnings,
+    };
+  }
+
+  // Native SQLite ALTER TABLE operations (3.35+)
+  for (const origCol of original.columns) {
+    if (!nextOrigNames.has(origCol.name)) {
+      stmts.push(`ALTER TABLE ${origTable} DROP COLUMN ${quoteId(origCol.name, 'sqlite')};`);
+      rollbackStmts.push(
+        `ALTER TABLE ${nextTable} ADD COLUMN ${formatColumnDefinition(origCol, 'sqlite')};`
+      );
+      warnings.push(`将删除字段 "${origCol.name}"，该列现有数据将不可恢复`);
+    }
+  }
+
+  for (const col of next.columns) {
+    if (!col.name.trim()) continue;
+    const origCol = col.originalName ? origColsByName.get(col.originalName) : undefined;
+    if (!origCol) {
+      if (!col.nullable && (col.defaultValue === undefined || col.defaultValue === '')) {
+        warnings.push(`SQLite 新增非空列 "${col.name}" 时，若表内已有数据需同时指定默认值`);
+      }
+      stmts.push(`ALTER TABLE ${origTable} ADD COLUMN ${formatColumnDefinition(col, 'sqlite')};`);
+      rollbackStmts.push(`ALTER TABLE ${nextTable} DROP COLUMN ${quoteId(col.name.trim(), 'sqlite')};`);
+      continue;
+    }
+    if (origCol.name !== col.name.trim()) {
+      stmts.push(
+        `ALTER TABLE ${origTable} RENAME COLUMN ${quoteId(origCol.name, 'sqlite')} TO ${quoteId(col.name.trim(), 'sqlite')};`
+      );
+      rollbackStmts.push(
+        `ALTER TABLE ${nextTable} RENAME COLUMN ${quoteId(col.name.trim(), 'sqlite')} TO ${quoteId(origCol.name, 'sqlite')};`
+      );
+    }
+  }
+
+  // Indexes
+  const origIdxMap = new Map(original.indexes.map((i) => [i.name, i]));
+  const nextOrigIdxNames = new Set(
+    next.indexes.filter((i) => i.originalName).map((i) => i.originalName as string)
+  );
+  const formatSqliteIdx = (tbl: string, idx: IndexDef) => {
+    const cols = idx.columns.map((c) => quoteId(c, 'sqlite')).join(', ');
+    const unique = idx.type === 'UNIQUE' ? 'UNIQUE ' : '';
+    return `CREATE ${unique}INDEX ${quoteId(idx.name.trim(), 'sqlite')} ON ${tbl} (${cols});`;
+  };
+
+  for (const origIdx of original.indexes) {
+    if (!nextOrigIdxNames.has(origIdx.name)) {
+      stmts.push(`DROP INDEX IF EXISTS ${quoteId(origIdx.name, 'sqlite')};`);
+      rollbackStmts.push(formatSqliteIdx(nextTable, origIdx));
+    }
+  }
+  for (const idx of next.indexes) {
+    if (!idx.name.trim() || idx.columns.length === 0) continue;
+    const origIdx = idx.originalName ? origIdxMap.get(idx.originalName) : undefined;
+    if (!origIdx) {
+      stmts.push(formatSqliteIdx(origTable, idx));
+      rollbackStmts.push(`DROP INDEX IF EXISTS ${quoteId(idx.name.trim(), 'sqlite')};`);
+    } else if (!isIndexEqual(origIdx, idx)) {
+      stmts.push(`DROP INDEX IF EXISTS ${quoteId(origIdx.name, 'sqlite')};`);
+      stmts.push(formatSqliteIdx(origTable, idx));
+    }
+  }
+
+  if (original.name !== targetName) {
+    stmts.push(`ALTER TABLE ${origTable} RENAME TO ${quoteId(targetName, 'sqlite')};`);
+    rollbackStmts.push(`ALTER TABLE ${nextTable} RENAME TO ${quoteId(original.name, 'sqlite')};`);
+  }
+
+  if (stmts.length === 0) {
+    return {
+      sql: '-- 表结构未发生变化',
+      rollbackHint: '',
+      hasChanges: false,
+      warnings: [],
+    };
+  }
+
+  return {
+    sql: stmts.join('\n'),
+    rollbackHint: rollbackStmts.join('\n'),
+    hasChanges: true,
+    warnings,
+  };
+}
+
 export function buildAlterTableSql(
   original: TableSchema,
   next: TableSchema,
@@ -468,6 +857,9 @@ export function buildAlterTableSql(
 ): GeneratedDdl {
   if (dialect === 'postgres') {
     return buildPgAlterTableSql(original, next);
+  }
+  if (dialect === 'sqlite') {
+    return buildSqliteAlterTableSql(original, next);
   }
 
   const operations: string[] = [];
@@ -629,7 +1021,7 @@ export function buildWhereClause(
       );
     } else if (f.operator === 'LIKE' || f.operator === 'NOT LIKE') {
       const pattern = f.value.includes('%') ? f.value : `%${f.value}%`;
-      const lhs = dialect === 'postgres' ? `CAST(${col} AS TEXT)` : col;
+      const lhs = dialect === 'postgres' || dialect === 'sqlite' ? `CAST(${col} AS TEXT)` : col;
       clauses.push(`${lhs} ${f.operator} ${escapeSqlString(pattern, dialect)}`);
     } else {
       clauses.push(`${col} ${f.operator} ${formatSqlLiteral(f.value, colType, dialect)}`);
@@ -706,7 +1098,9 @@ export function buildUpdateRowSql(
   const whereClause =
     dialect === 'postgres' && pkCols.length === 0
       ? `WHERE ctid = (SELECT ctid FROM ${fullTable} WHERE ${whereParts.join(' AND ')} LIMIT 1)`
-      : `WHERE ${whereParts.join(' AND ')}`;
+      : dialect === 'sqlite' && pkCols.length === 0
+        ? `WHERE rowid = (SELECT rowid FROM ${fullTable} WHERE ${whereParts.join(' AND ')} LIMIT 1)`
+        : `WHERE ${whereParts.join(' AND ')}`;
 
   const limitSuffix = dialect === 'mysql' ? '\nLIMIT 1;' : ';';
   const sql = `UPDATE ${fullTable}\nSET ${setParts.join(', ')}\n${whereClause}${limitSuffix}`;
@@ -748,6 +1142,9 @@ export function buildDeleteRowsSql(
       });
       if (dialect === 'postgres' && pkCols.length === 0) {
         return `DELETE FROM ${fullTable} WHERE ctid = (SELECT ctid FROM ${fullTable} WHERE ${conds.join(' AND ')} LIMIT 1);`;
+      }
+      if (dialect === 'sqlite' && pkCols.length === 0) {
+        return `DELETE FROM ${fullTable} WHERE rowid = (SELECT rowid FROM ${fullTable} WHERE ${conds.join(' AND ')} LIMIT 1);`;
       }
       return dialect === 'mysql'
         ? `DELETE FROM ${fullTable} WHERE ${conds.join(' AND ')} LIMIT 1;`
@@ -802,6 +1199,9 @@ export function buildBatchUpdateColumnSql(
         });
         if (dialect === 'postgres' && pkCols.length === 0) {
           return `UPDATE ${fullTable} SET ${quoteId(columnName, dialect)} = ${setLiteral} WHERE ctid = (SELECT ctid FROM ${fullTable} WHERE ${conds.join(' AND ')} LIMIT 1);`;
+        }
+        if (dialect === 'sqlite' && pkCols.length === 0) {
+          return `UPDATE ${fullTable} SET ${quoteId(columnName, dialect)} = ${setLiteral} WHERE rowid = (SELECT rowid FROM ${fullTable} WHERE ${conds.join(' AND ')} LIMIT 1);`;
         }
         return `UPDATE ${fullTable} SET ${quoteId(columnName, dialect)} = ${setLiteral} WHERE ${conds.join(' AND ')}${limitSuffix}`;
       })

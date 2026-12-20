@@ -21,6 +21,7 @@ import {
   ApiOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
+  FileAddOutlined,
   FolderOpenOutlined,
   LockOutlined,
 } from '@ant-design/icons';
@@ -51,12 +52,14 @@ const ENV_OPTIONS: { value: EnvironmentTag; label: string; color: string }[] = [
 const DEFAULT_PORT: Record<DataSourceType, number> = {
   mysql: 3306,
   postgres: 5432,
+  sqlite: 0,
   redis: 6379,
 };
 
 const DEFAULT_USER: Record<DataSourceType, string> = {
   mysql: 'root',
   postgres: 'postgres',
+  sqlite: '',
   redis: '',
 };
 
@@ -91,7 +94,10 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
         username: editing.username,
         password: editing.password,
         database: editing.database ?? '',
-        charset: editing.charset ?? (editing.type === 'postgres' ? 'UTF8' : 'utf8mb4'),
+        filePath: editing.filePath ?? '',
+        charset:
+          editing.charset ??
+          (editing.type === 'postgres' ? 'UTF8' : editing.type === 'sqlite' ? 'UTF-8' : 'utf8mb4'),
         ssl: editing.ssl ?? false,
         allowPublicKeyRetrieval: editing.allowPublicKeyRetrieval ?? false,
         redisDb: editing.redisDb ?? 0,
@@ -118,6 +124,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
         username: 'root',
         password: '',
         database: '',
+        filePath: '',
         charset: 'utf8mb4',
         ssl: false,
         allowPublicKeyRetrieval: false,
@@ -149,8 +156,36 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     }
     if (nextType === 'postgres') {
       form.setFieldValue('charset', 'UTF8');
+    } else if (nextType === 'sqlite') {
+      form.setFieldValue('charset', 'UTF-8');
+      form.setFieldValue('host', 'local');
+      form.setFieldValue(['ssh', 'enabled'], false);
+      setActiveSubTab('general');
     } else if (nextType === 'mysql') {
       form.setFieldValue('charset', 'utf8mb4');
+      if (form.getFieldValue('host') === 'local') {
+        form.setFieldValue('host', '127.0.0.1');
+      }
+    } else if (nextType === 'redis') {
+      if (form.getFieldValue('host') === 'local') {
+        form.setFieldValue('host', '127.0.0.1');
+      }
+    }
+  };
+
+  const handlePickSqliteFile = async (mode: 'open' | 'create') => {
+    try {
+      const res = await unwrap(getApi().system.pickSqliteFile(mode));
+      if (!res.canceled && res.filePath) {
+        form.setFieldValue('filePath', res.filePath);
+        const currentName = String(form.getFieldValue('name') ?? '').trim();
+        if (!currentName) {
+          const base = res.filePath.split(/[\\/]/).pop() || 'local.db';
+          form.setFieldValue('name', base);
+        }
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '选择 SQLite 文件失败');
     }
   };
 
@@ -183,9 +218,24 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
     }
   };
 
+  const normalizePayload = (values: ConnectionInput): ConnectionInput => {
+    if (values.type === 'sqlite') {
+      return {
+        ...values,
+        host: 'local',
+        port: 0,
+        username: '',
+        password: '',
+        database: 'main',
+        ssh: undefined,
+      };
+    }
+    return values;
+  };
+
   const handleTest = async () => {
     try {
-      const values = await validateWithTabSwitch();
+      const values = normalizePayload(await validateWithTabSwitch());
       setTesting(true);
       setTestResult(null);
       const res = await unwrap(getApi().connections.test(values));
@@ -201,7 +251,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
 
   const handleSubmit = async () => {
     try {
-      const values = await validateWithTabSwitch();
+      const values = normalizePayload(await validateWithTabSwitch());
       setSaving(true);
       const saved = await unwrap(
         getApi().connections.save({
@@ -249,6 +299,7 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
           >
             <Radio.Button value="mysql">MySQL</Radio.Button>
             <Radio.Button value="postgres">PostgreSQL</Radio.Button>
+            <Radio.Button value="sqlite">SQLite (本地文件)</Radio.Button>
             <Radio.Button value="redis">Redis</Radio.Button>
           </Radio.Group>
         </Form.Item>
@@ -290,51 +341,89 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                     </Col>
                   </Row>
 
-                  <Row gutter={12}>
-                    <Col span={16}>
+                  {dsType === 'sqlite' ? (
+                    <>
                       <Form.Item
-                        label="目标数据库主机 (Host)"
-                        name="host"
-                        rules={[{ required: true, message: '请输入主机地址' }]}
+                        label="SQLite 数据库文件路径（.db / .sqlite / .sqlite3）"
+                        required
                       >
-                        <Input placeholder="127.0.0.1 或内网数据库地址" />
+                        <Space.Compact style={{ width: '100%' }}>
+                          <Form.Item
+                            name="filePath"
+                            noStyle
+                            rules={[{ required: true, message: '请选择或新建本地 SQLite 数据库文件' }]}
+                          >
+                            <Input placeholder="例如：D:\data\app.db" />
+                          </Form.Item>
+                          <Button
+                            icon={<FolderOpenOutlined />}
+                            onClick={() => void handlePickSqliteFile('open')}
+                          >
+                            选择文件
+                          </Button>
+                          <Button
+                            icon={<FileAddOutlined />}
+                            onClick={() => void handlePickSqliteFile('create')}
+                          >
+                            新建 .db
+                          </Button>
+                        </Space.Compact>
                       </Form.Item>
-                    </Col>
-                    <Col span={8}>
-                      <Form.Item
-                        label="端口 (Port)"
-                        name="port"
-                        rules={[{ required: true, message: '请输入端口' }]}
-                      >
-                        <InputNumber style={{ width: '100%' }} min={1} max={65535} />
-                      </Form.Item>
-                    </Col>
-                  </Row>
+                      <Alert
+                        type="info"
+                        showIcon
+                        message="零服务依赖：直接打开本机任意 .db / .sqlite 文件，若指定路径文件尚未存在，连接或测试时将自动初始化创建。"
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <Row gutter={12}>
+                        <Col span={16}>
+                          <Form.Item
+                            label="目标数据库主机 (Host)"
+                            name="host"
+                            rules={[{ required: true, message: '请输入主机地址' }]}
+                          >
+                            <Input placeholder="127.0.0.1 或内网数据库地址" />
+                          </Form.Item>
+                        </Col>
+                        <Col span={8}>
+                          <Form.Item
+                            label="端口 (Port)"
+                            name="port"
+                            rules={[{ required: true, message: '请输入端口' }]}
+                          >
+                            <InputNumber style={{ width: '100%' }} min={1} max={65535} />
+                          </Form.Item>
+                        </Col>
+                      </Row>
 
-                  <Row gutter={12}>
-                    <Col span={12}>
-                      <Form.Item
-                        label="用户名"
-                        name="username"
-                        rules={[{ required: dsType !== 'redis', message: '请输入用户名' }]}
-                      >
-                        <Input
-                          placeholder={
-                            dsType === 'mysql'
-                              ? 'root'
-                              : dsType === 'postgres'
-                                ? 'postgres'
-                                : 'default (可选)'
-                          }
-                        />
-                      </Form.Item>
-                    </Col>
-                    <Col span={12}>
-                      <Form.Item label="密码（系统级加密存储）" name="password">
-                        <Input.Password placeholder="输入密码" />
-                      </Form.Item>
-                    </Col>
-                  </Row>
+                      <Row gutter={12}>
+                        <Col span={12}>
+                          <Form.Item
+                            label="用户名"
+                            name="username"
+                            rules={[{ required: dsType !== 'redis', message: '请输入用户名' }]}
+                          >
+                            <Input
+                              placeholder={
+                                dsType === 'mysql'
+                                  ? 'root'
+                                  : dsType === 'postgres'
+                                    ? 'postgres'
+                                    : 'default (可选)'
+                              }
+                            />
+                          </Form.Item>
+                        </Col>
+                        <Col span={12}>
+                          <Form.Item label="密码（系统级加密存储）" name="password">
+                            <Input.Password placeholder="输入密码" />
+                          </Form.Item>
+                        </Col>
+                      </Row>
+                    </>
+                  )}
 
                   {dsType === 'mysql' && (
                     <>
@@ -416,109 +505,113 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
                 </>
               ),
             },
-            {
-              key: 'ssh',
-              label: (
-                <Space size={4}>
-                  <LockOutlined />
-                  <span>SSH 隧道（跳板机）</span>
-                  {sshEnabled && (
-                    <Tag color="green" style={{ margin: 0, fontSize: 10 }}>
-                      已启用
-                    </Tag>
-                  )}
-                </Space>
-              ),
-              children: (
-                <>
-                  <Form.Item
-                    label="启用 SSH 隧道转发（适用于内网 / 云服务器跳板机直连）"
-                    name={['ssh', 'enabled']}
-                    valuePropName="checked"
-                  >
-                    <Switch />
-                  </Form.Item>
-
-                  {!sshEnabled ? (
-                    <Alert
-                      type="info"
-                      showIcon
-                      message="开启后，QuickDB 会自动通过 SSH 跳板机建立加密端口转发，无缝支持 MySQL、PostgreSQL 和 Redis。"
-                    />
-                  ) : (
-                    <>
-                      <Row gutter={12}>
-                        <Col span={16}>
-                          <Form.Item
-                            label="SSH 跳板机地址 (SSH Host)"
-                            name={['ssh', 'host']}
-                            rules={[{ required: sshEnabled, message: '请输入 SSH 跳板机地址' }]}
-                          >
-                            <Input placeholder="jump.example.com 或公网 IP" />
-                          </Form.Item>
-                        </Col>
-                        <Col span={8}>
-                          <Form.Item label="SSH 端口" name={['ssh', 'port']}>
-                            <InputNumber style={{ width: '100%' }} min={1} max={65535} />
-                          </Form.Item>
-                        </Col>
-                      </Row>
-
-                      <Row gutter={12}>
-                        <Col span={12}>
-                          <Form.Item
-                            label="SSH 用户名"
-                            name={['ssh', 'username']}
-                            rules={[{ required: sshEnabled, message: '请输入 SSH 用户名' }]}
-                          >
-                            <Input placeholder="root / ubuntu / ec2-user" />
-                          </Form.Item>
-                        </Col>
-                        <Col span={12}>
-                          <Form.Item label="认证方式" name={['ssh', 'authType']}>
-                            <Radio.Group optionType="button" buttonStyle="solid">
-                              <Radio.Button value="password">密码认证</Radio.Button>
-                              <Radio.Button value="privateKey">私钥认证</Radio.Button>
-                            </Radio.Group>
-                          </Form.Item>
-                        </Col>
-                      </Row>
-
-                      {sshAuthType === 'password' ? (
-                        <Form.Item label="SSH 登录密码（本地 DPAPI 加密）" name={['ssh', 'password']}>
-                          <Input.Password placeholder="输入 SSH 密码" />
+            ...(dsType === 'sqlite'
+              ? []
+              : [
+                  {
+                    key: 'ssh',
+                    label: (
+                      <Space size={4}>
+                        <LockOutlined />
+                        <span>SSH 隧道（跳板机）</span>
+                        {sshEnabled && (
+                          <Tag color="green" style={{ margin: 0, fontSize: 10 }}>
+                            已启用
+                          </Tag>
+                        )}
+                      </Space>
+                    ),
+                    children: (
+                      <>
+                        <Form.Item
+                          label="启用 SSH 隧道转发（适用于内网 / 云服务器跳板机直连）"
+                          name={['ssh', 'enabled']}
+                          valuePropName="checked"
+                        >
+                          <Switch />
                         </Form.Item>
-                      ) : (
-                        <>
-                          <Form.Item label="私钥文件路径（如 id_rsa / id_ed25519 / .pem）">
-                            <Space.Compact style={{ width: '100%' }}>
-                              <Form.Item name={['ssh', 'privateKeyPath']} noStyle>
-                                <Input placeholder="C:\Users\you\.ssh\id_ed25519" />
+
+                        {!sshEnabled ? (
+                          <Alert
+                            type="info"
+                            showIcon
+                            message="开启后，QuickDB 会自动通过 SSH 跳板机建立加密端口转发，无缝支持 MySQL、PostgreSQL 和 Redis。"
+                          />
+                        ) : (
+                          <>
+                            <Row gutter={12}>
+                              <Col span={16}>
+                                <Form.Item
+                                  label="SSH 跳板机地址 (SSH Host)"
+                                  name={['ssh', 'host']}
+                                  rules={[{ required: sshEnabled, message: '请输入 SSH 跳板机地址' }]}
+                                >
+                                  <Input placeholder="jump.example.com 或公网 IP" />
+                                </Form.Item>
+                              </Col>
+                              <Col span={8}>
+                                <Form.Item label="SSH 端口" name={['ssh', 'port']}>
+                                  <InputNumber style={{ width: '100%' }} min={1} max={65535} />
+                                </Form.Item>
+                              </Col>
+                            </Row>
+
+                            <Row gutter={12}>
+                              <Col span={12}>
+                                <Form.Item
+                                  label="SSH 用户名"
+                                  name={['ssh', 'username']}
+                                  rules={[{ required: sshEnabled, message: '请输入 SSH 用户名' }]}
+                                >
+                                  <Input placeholder="root / ubuntu / ec2-user" />
+                                </Form.Item>
+                              </Col>
+                              <Col span={12}>
+                                <Form.Item label="认证方式" name={['ssh', 'authType']}>
+                                  <Radio.Group optionType="button" buttonStyle="solid">
+                                    <Radio.Button value="password">密码认证</Radio.Button>
+                                    <Radio.Button value="privateKey">私钥认证</Radio.Button>
+                                  </Radio.Group>
+                                </Form.Item>
+                              </Col>
+                            </Row>
+
+                            {sshAuthType === 'password' ? (
+                              <Form.Item label="SSH 登录密码（本地 DPAPI 加密）" name={['ssh', 'password']}>
+                                <Input.Password placeholder="输入 SSH 密码" />
                               </Form.Item>
-                              <Button
-                                icon={<FolderOpenOutlined />}
-                                onClick={() => void handlePickPrivateKey()}
-                              >
-                                选择文件
-                              </Button>
-                            </Space.Compact>
-                          </Form.Item>
-                          <Form.Item
-                            label="私钥口令 Passphrase（如私钥无密码可留空）"
-                            name={['ssh', 'passphrase']}
-                          >
-                            <Input.Password placeholder="可选：输入私钥解密口令" />
-                          </Form.Item>
-                          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                            提示：开启 SSH 隧道后，“常规连接配置”里的主机地址请填写跳板机视角能访问的目标数据库内网地址（如 127.0.0.1 或内网 RDS 域名）。
-                          </Typography.Text>
-                        </>
-                      )}
-                    </>
-                  )}
-                </>
-              ),
-            },
+                            ) : (
+                              <>
+                                <Form.Item label="私钥文件路径（如 id_rsa / id_ed25519 / .pem）">
+                                  <Space.Compact style={{ width: '100%' }}>
+                                    <Form.Item name={['ssh', 'privateKeyPath']} noStyle>
+                                      <Input placeholder="C:\Users\you\.ssh\id_ed25519" />
+                                    </Form.Item>
+                                    <Button
+                                      icon={<FolderOpenOutlined />}
+                                      onClick={() => void handlePickPrivateKey()}
+                                    >
+                                      选择文件
+                                    </Button>
+                                  </Space.Compact>
+                                </Form.Item>
+                                <Form.Item
+                                  label="私钥口令 Passphrase（如私钥无密码可留空）"
+                                  name={['ssh', 'passphrase']}
+                                >
+                                  <Input.Password placeholder="可选：输入私钥解密口令" />
+                                </Form.Item>
+                                <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                                  提示：开启 SSH 隧道后，“常规连接配置”里的主机地址请填写跳板机视角能访问的目标数据库内网地址（如 127.0.0.1 或内网 RDS 域名）。
+                                </Typography.Text>
+                              </>
+                            )}
+                          </>
+                        )}
+                      </>
+                    ),
+                  },
+                ]),
           ]}
         />
 

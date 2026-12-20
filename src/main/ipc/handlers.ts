@@ -18,7 +18,7 @@ import type {
   TableSchema,
 } from '@shared/types';
 import { buildTableSqlDumpBlock } from '@shared/docExporter';
-import { quoteId } from '@shared/sqlBuilder';
+import { quoteId, toSqlDialect } from '@shared/sqlBuilder';
 import { adapterRegistry } from '@main/adapters';
 import { connectionStore } from '@main/storage/connectionStore';
 import { historyStore } from '@main/storage/historyStore';
@@ -148,7 +148,13 @@ export function registerIpcHandlers(): void {
       }
 
       const existingKeys = new Set(
-        connectionStore.list().map((c) => `${c.type}|${c.name}|${c.host}|${c.port}`)
+        connectionStore
+          .list()
+          .map((c) =>
+            c.type === 'sqlite'
+              ? `${c.type}|${c.name}|${c.filePath ?? ''}`
+              : `${c.type}|${c.name}|${c.host}|${c.port}`
+          )
       );
       let imported = 0;
       let skipped = 0;
@@ -158,30 +164,38 @@ export function registerIpcHandlers(): void {
           continue;
         }
         const rec = item as Partial<ConnectionInput>;
+        const validType =
+          rec.type === 'mysql' ||
+          rec.type === 'redis' ||
+          rec.type === 'postgres' ||
+          rec.type === 'sqlite';
         if (
           !rec.name ||
-          !rec.host ||
-          !rec.port ||
-          (rec.type !== 'mysql' && rec.type !== 'redis' && rec.type !== 'postgres')
+          !validType ||
+          (rec.type === 'sqlite' ? !rec.filePath : !rec.host || !rec.port)
         ) {
           skipped += 1;
           continue;
         }
-        const sig = `${rec.type}|${rec.name}|${rec.host}|${rec.port}`;
+        const sig =
+          rec.type === 'sqlite'
+            ? `${rec.type}|${rec.name}|${rec.filePath ?? ''}`
+            : `${rec.type}|${rec.name}|${rec.host}|${rec.port}`;
         if (existingKeys.has(sig)) {
           skipped += 1;
           continue;
         }
         connectionStore.save({
           name: rec.name,
-          type: rec.type,
+          type: rec.type!,
           env: rec.env ?? 'local',
-          host: rec.host,
-          port: Number(rec.port),
+          host: rec.host ?? (rec.type === 'sqlite' ? 'local' : ''),
+          port: Number(rec.port ?? 0),
           username: rec.username ?? '',
           password: rec.password ?? '',
           database: rec.database,
-          charset: rec.charset ?? 'utf8mb4',
+          filePath: rec.filePath,
+          charset: rec.charset ?? (rec.type === 'sqlite' ? 'UTF-8' : 'utf8mb4'),
           ssl: Boolean(rec.ssl),
           allowPublicKeyRetrieval: Boolean(rec.allowPublicKeyRetrieval),
           connectTimeout: rec.connectTimeout ?? 8000,
@@ -243,6 +257,39 @@ export function registerIpcHandlers(): void {
         properties: ['openFile', 'showHiddenFiles'],
         filters: [
           { name: 'SSH 私钥文件', extensions: ['pem', 'key', 'ppk', 'pub', '*'] },
+          { name: '所有文件', extensions: ['*'] },
+        ],
+      });
+      if (res.canceled || res.filePaths.length === 0) {
+        return ok({ canceled: true });
+      }
+      return ok({ canceled: false, filePath: res.filePaths[0] });
+    } catch (err) {
+      return fail(err);
+    }
+  });
+
+  ipcMain.handle('system:pickSqliteFile', async (_e, mode: 'open' | 'create') => {
+    try {
+      if (mode === 'create') {
+        const res = await dialog.showSaveDialog({
+          title: '新建 SQLite 数据库文件',
+          defaultPath: 'quickdb-local.db',
+          filters: [
+            { name: 'SQLite 数据库文件', extensions: ['db', 'sqlite', 'sqlite3'] },
+            { name: '所有文件', extensions: ['*'] },
+          ],
+        });
+        if (res.canceled || !res.filePath) {
+          return ok({ canceled: true });
+        }
+        return ok({ canceled: false, filePath: res.filePath });
+      }
+      const res = await dialog.showOpenDialog({
+        title: '选择本地 SQLite 数据库文件',
+        properties: ['openFile'],
+        filters: [
+          { name: 'SQLite 数据库文件', extensions: ['db', 'sqlite', 'sqlite3', 'db3', 's3db'] },
           { name: '所有文件', extensions: ['*'] },
         ],
       });
@@ -475,7 +522,9 @@ export function registerIpcHandlers(): void {
         throw new Error(`${profile.type} 暂不支持 SQL 备份导出`);
       }
 
-      const dialect = profile.type === 'postgres' ? 'postgres' : 'mysql';
+      const dialect = toSqlDialect(profile.type);
+      const engineDisplay =
+        dialect === 'postgres' ? 'PostgreSQL' : dialect === 'sqlite' ? 'SQLite' : 'MySQL';
       const targetNames =
         req.tables.length > 0
           ? req.tables
@@ -503,12 +552,16 @@ export function registerIpcHandlers(): void {
       const header = [
         `-- ============================================================`,
         `-- QuickDB SQL Backup`,
-        `-- Engine: ${dialect === 'postgres' ? 'PostgreSQL' : 'MySQL'}`,
+        `-- Engine: ${engineDisplay}`,
         `-- Database: ${req.database}`,
         `-- Tables: ${targetNames.length}`,
         `-- Exported At: ${new Date().toISOString()}`,
         `-- ============================================================`,
-        dialect === 'mysql' ? 'SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS = 0;' : '',
+        dialect === 'mysql'
+          ? 'SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS = 0;'
+          : dialect === 'sqlite'
+            ? 'PRAGMA foreign_keys = OFF;'
+            : '',
       ]
         .filter(Boolean)
         .join('\n');
@@ -548,6 +601,8 @@ export function registerIpcHandlers(): void {
 
       if (dialect === 'mysql') {
         blocks.push('SET FOREIGN_KEY_CHECKS = 1;');
+      } else if (dialect === 'sqlite') {
+        blocks.push('PRAGMA foreign_keys = ON;');
       }
 
       fs.writeFileSync(saveRes.filePath, `${blocks.join('\n\n')}\n`, 'utf8');

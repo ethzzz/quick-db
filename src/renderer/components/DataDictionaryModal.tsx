@@ -169,8 +169,12 @@ export const DataDictionaryModal: React.FC<DataDictionaryModalProps> = ({
         <Space>
           <FileTextOutlined />
           <span>数据字典与 SQL 备份导出 — {database}</span>
-          <Tag color={dialect === 'postgres' ? 'purple' : 'geekblue'}>
-            {dialect === 'postgres' ? 'PostgreSQL' : 'MySQL'}
+          <Tag
+            color={
+              dialect === 'postgres' ? 'purple' : dialect === 'sqlite' ? 'cyan' : 'geekblue'
+            }
+          >
+            {dialect === 'postgres' ? 'PostgreSQL' : dialect === 'sqlite' ? 'SQLite' : 'MySQL'}
           </Tag>
         </Space>
       }

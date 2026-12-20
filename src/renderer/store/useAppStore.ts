@@ -15,6 +15,7 @@ import type {
   TableSchema,
   TableSummary,
 } from '@shared/types';
+import { isRelationalType } from '@shared/sqlBuilder';
 import { getApi, unwrap } from '@renderer/api/client';
 
 export type WorkspaceTab =
@@ -256,15 +257,21 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     if (!conn) return;
 
-    if (conn.type === 'mysql' || conn.type === 'postgres') {
+    if (isRelationalType(conn.type)) {
       set({ activeTab: 'data' });
       await get().refreshDatabases(connectionId);
-      const preferredDb = conn.database || (conn.type === 'postgres' ? 'postgres' : undefined);
+      const preferredDb =
+        conn.type === 'sqlite'
+          ? 'main'
+          : conn.database || (conn.type === 'postgres' ? 'postgres' : undefined);
       if (preferredDb) {
         const hasDefault = get().databases.some((d) => d.name === preferredDb);
         if (hasDefault) {
           await get().selectDatabase(preferredDb);
-        } else if (conn.type === 'postgres' && get().databases.length > 0) {
+        } else if (
+          (conn.type === 'postgres' || conn.type === 'sqlite') &&
+          get().databases.length > 0
+        ) {
           await get().selectDatabase(get().databases[0].name);
         }
       }

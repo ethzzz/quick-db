@@ -140,7 +140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
           </Typography.Text>
           <Space wrap size={16}>
             <Space>
-              <Typography.Text type="secondary">MySQL 默认每页条数：</Typography.Text>
+              <Typography.Text type="secondary">数据表默认每页条数：</Typography.Text>
               <Select
                 size="small"
                 style={{ width: 92 }}
@@ -219,7 +219,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
           >
             <Space>
               <Typography.Text strong>版本与自动更新</Typography.Text>
-              <Tag color="blue">v{appInfo?.version ?? '1.2.0'}</Tag>
+              <Tag color="blue">v{appInfo?.version ?? '1.6.1'}</Tag>
               <Tag>MIT Open Source</Tag>
             </Space>
 

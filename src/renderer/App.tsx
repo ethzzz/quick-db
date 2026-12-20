@@ -170,6 +170,7 @@ export const App: React.FC = () => {
               </Tag>
               <Tag color="geekblue">MySQL</Tag>
               <Tag color="purple">PostgreSQL</Tag>
+              <Tag color="cyan">SQLite</Tag>
               <Tag color="volcano">Redis</Tag>
               <Tag color="green">SSH 隧道 + 本地加密</Tag>
             </Space>
@@ -177,12 +178,12 @@ export const App: React.FC = () => {
               欢迎使用 QuickDB
             </Typography.Title>
             <Typography.Paragraph type="secondary" style={{ fontSize: 14, marginBottom: 6 }}>
-              告别繁琐的手写 DDL / Redis CLI 与多层级弹窗：支持 JSON 一键反推建表、多语言实体代码生成、
-              批量造测试数据、Redis 实时监控与前缀树形批处理，提交前随时预览完整命令与回滚参考。
+              告别繁琐的手写 DDL / Redis CLI 与多层级弹窗：支持点选建表改表、JSON 反推建表、智能批量造数、
+              跨库 Schema Diff 同步、真实外键 ER 图、数据字典/SQL 备份恢复与 Redis 实时监控，每次提交前实时预览完整语句与回滚参考。
             </Typography.Paragraph>
             <Space wrap>
               <Button type="primary" size="large" icon={<PlusOutlined />} onClick={handleOpenNewConn}>
-                新建 MySQL / PostgreSQL / Redis 连接 (Ctrl+N)
+                新建 MySQL / PostgreSQL / SQLite / Redis 连接 (Ctrl+N)
               </Button>
               <Button size="large" icon={<SearchOutlined />} onClick={() => setPaletteOpen(true)}>
                 快捷命令面板 (Ctrl+K)
@@ -196,18 +197,18 @@ export const App: React.FC = () => {
 
         <Row gutter={[14, 14]}>
           <Col xs={24} md={8}>
-            <Card size="small" title="1. MySQL / PostgreSQL 效率包" style={{ height: '100%', borderRadius: 10 }}>
-              支持双引擎点选建表/改表、JSON 反推建表、一键生成 Java/Go/TS/Python 实体代码、批量造数与 CSV/JSON 导入。
+            <Card size="small" title="1. 关系型全链路开发" style={{ height: '100%', borderRadius: 10 }}>
+              统一支持 MySQL / PostgreSQL / SQLite：点选建表改表、JSON 反推、4 语言实体代码生成、批量造数、表格双击编辑与批量改列。
             </Card>
           </Col>
           <Col xs={24} md={8}>
-            <Card size="small" title="2. Redis 深度工作台" style={{ height: '100%', borderRadius: 10 }}>
-              实时监控仪表盘（内存/QPS/命中率）、前缀树形折叠与批量删/改 TTL、五种类型表单编辑与集合内部搜索。
+            <Card size="small" title="2. 架构治理与运维闭环" style={{ height: '100%', borderRadius: 10 }}>
+              跨环境 Schema Diff 对比同步与审批脚本导出、真实外键可视化 ER 图（SVG 导出）、Markdown/HTML 数据字典与 .sql 备份恢复。
             </Card>
           </Col>
           <Col xs={24} md={8}>
-            <Card size="small" title="3. IDE 级顺滑体验" style={{ height: '100%', borderRadius: 10 }}>
-              多标签页并行切换表与 Key、Ctrl+K 全局快搜跳转、常用 SQL/Redis 收藏夹、深浅色主题与生产环境二次防误操。
+            <Card size="small" title="3. Redis 与安全护栏" style={{ height: '100%', borderRadius: 10 }}>
+              Redis 实时监控、前缀树形批处理与五种类型编辑；支持 SSH 跳板机、DPAPI 本地加密、深浅色主题与 prod 生产二次确认。
             </Card>
           </Col>
         </Row>
@@ -463,7 +464,7 @@ export const App: React.FC = () => {
           </span>
           <span>QuickDB</span>
           <Tag color="blue" style={{ fontWeight: 500, marginLeft: 2 }}>
-            v{appInfo?.version ?? '1.6.0'}
+            v{appInfo?.version ?? '1.6.1'}
           </Tag>
         </div>
 

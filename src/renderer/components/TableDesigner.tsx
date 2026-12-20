@@ -165,7 +165,7 @@ export const TableDesigner: React.FC = () => {
   if (!activeConnectionId || !activeDatabase) {
     return (
       <div className="card-panel">
-        <Empty description="请先在左侧选择 MySQL 连接和数据库，即可可视化建表或修改表结构" />
+        <Empty description="请先在左侧选择 MySQL / PostgreSQL / SQLite 连接和数据库，即可可视化建表或修改表结构" />
       </div>
     );
   }
@@ -427,11 +427,15 @@ export const TableDesigner: React.FC = () => {
 
   const handleApplyJsonInfer = () => {
     try {
-      const res = inferColumnsFromJson(jsonInput, {
-        convertSnakeCase: jsonSnakeCase,
-        ensurePrimaryKeyId: jsonAutoId,
-        appendTimestamps: jsonAutoTimestamps,
-      });
+      const res = inferColumnsFromJson(
+        jsonInput,
+        {
+          convertSnakeCase: jsonSnakeCase,
+          ensurePrimaryKeyId: jsonAutoId,
+          appendTimestamps: jsonAutoTimestamps,
+        },
+        dialect
+      );
       setDraft((prev) =>
         prev
           ? {

@@ -1,4 +1,4 @@
-import type { ColumnDef, TableSchema } from './types';
+import type { ColumnDef, SqlDialect, TableSchema } from './types';
 
 export type EntityCodeLang = 'typescript' | 'go' | 'java' | 'python';
 
@@ -179,13 +179,75 @@ function inferColumnFromSamples(
   };
 }
 
+function adaptInferredColumnForDialect(
+  col: Omit<ColumnDef, 'key'>,
+  dialect: SqlDialect
+): Omit<ColumnDef, 'key'> {
+  if (dialect === 'mysql') return col;
+  const upper = col.type.toUpperCase();
+
+  if (dialect === 'postgres') {
+    let type = upper;
+    let length = col.length ?? '';
+    let defaultValue = col.defaultValue;
+    if (col.autoIncrement && (upper === 'BIGINT' || upper === 'INT')) {
+      type = upper === 'BIGINT' ? 'BIGSERIAL' : 'SERIAL';
+      length = '';
+    } else if (upper === 'TINYINT' && length === '1') {
+      type = 'BOOLEAN';
+      length = '';
+      defaultValue = defaultValue === '0' ? 'false' : defaultValue === '1' ? 'true' : defaultValue;
+    } else if (upper === 'TINYINT') {
+      type = 'SMALLINT';
+      length = '';
+    } else if (upper === 'INT') {
+      type = 'INTEGER';
+      length = '';
+    } else if (upper === 'DECIMAL') {
+      type = 'NUMERIC';
+    } else if (upper === 'DATETIME') {
+      type = 'TIMESTAMPTZ';
+      length = '';
+    } else if (upper === 'JSON') {
+      type = 'JSONB';
+      length = '';
+    }
+    return {
+      ...col,
+      type,
+      length,
+      defaultValue,
+      unsigned: false,
+      onUpdateCurrentTimestamp: false,
+    };
+  }
+
+  // SQLite
+  let type = 'TEXT';
+  if (['BIGINT', 'INT', 'INTEGER', 'TINYINT', 'SMALLINT'].includes(upper)) {
+    type = 'INTEGER';
+  } else if (upper === 'DECIMAL' || upper === 'NUMERIC') {
+    type = 'NUMERIC';
+  } else if (upper === 'JSON') {
+    type = 'JSON';
+  }
+  return {
+    ...col,
+    type,
+    length: '',
+    unsigned: false,
+    onUpdateCurrentTimestamp: false,
+  };
+}
+
 export function inferColumnsFromJson(
   jsonText: string,
   options: JsonInferOptions = {
     convertSnakeCase: true,
     ensurePrimaryKeyId: true,
     appendTimestamps: false,
-  }
+  },
+  dialect: SqlDialect = 'mysql'
 ): JsonInferResult {
   const parsed = JSON.parse(jsonText);
   const warnings: string[] = [];
@@ -276,7 +338,10 @@ export function inferColumnsFromJson(
     }
   }
 
-  return { columns, warnings };
+  return {
+    columns: columns.map((c) => adaptInferredColumnForDialect(c, dialect)),
+    warnings,
+  };
 }
 
 function mapMySqlTypeToLang(col: ColumnDef, lang: EntityCodeLang): string {

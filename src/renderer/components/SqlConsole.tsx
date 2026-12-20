@@ -26,6 +26,14 @@ import { useAppStore } from '@renderer/store/useAppStore';
 import { SnippetsDrawer } from './SnippetsDrawer';
 import { SqlPreviewModal } from './SqlPreviewModal';
 
+const STARTER_SQL = {
+  mysql: 'SELECT NOW() AS server_time, VERSION() AS db_version;',
+  postgres: 'SELECT NOW() AS server_time, VERSION() AS db_version;',
+  sqlite: "SELECT sqlite_version() AS sqlite_version, datetime('now', 'localtime') AS local_time;",
+} as const;
+
+const ALL_STARTER_SQL = new Set<string>(Object.values(STARTER_SQL));
+
 export const SqlConsole: React.FC = () => {
   const {
     connections,
@@ -42,17 +50,26 @@ export const SqlConsole: React.FC = () => {
   const activeConn = connections.find((c) => c.id === activeConnectionId);
   const dialect = toSqlDialect(activeConn?.type);
 
-  const [sql, setSql] = useState(
-    dialect === 'sqlite'
-      ? "SELECT sqlite_version() AS sqlite_version, datetime('now', 'localtime') AS local_time;"
-      : 'SELECT NOW() AS server_time, VERSION() AS db_version;'
-  );
+  const [sql, setSql] = useState<string>(STARTER_SQL[dialect]);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<ExecuteSqlResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [snippetsOpen, setSnippetsOpen] = useState(false);
   const [loadedFile, setLoadedFile] = useState<{ fileName: string; sizeBytes: number } | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  // Sync starter query when switching between engines (only if user hasn't typed custom SQL)
+  useEffect(() => {
+    setSql((prev) => {
+      const trimmed = prev.trim();
+      if (!trimmed || ALL_STARTER_SQL.has(trimmed)) {
+        return STARTER_SQL[dialect];
+      }
+      return prev;
+    });
+    setResult(null);
+    setErrorMsg(null);
+  }, [dialect, activeConnectionId]);
 
   useEffect(() => {
     if (pendingConsoleSql) {

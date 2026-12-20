@@ -446,6 +446,21 @@ export const DataBrowser: React.FC = () => {
     0
   );
 
+  const runWithUnsavedGuard = (action: () => void) => {
+    if (inlineEditCellCount === 0) {
+      action();
+      return;
+    }
+    Modal.confirm({
+      title: `当前有 ${inlineEditCellCount} 处未提交的单元格修改`,
+      content: '翻页、排序或刷新将清空尚未提交的原地编辑改动，是否确认放弃这些修改？',
+      okText: '放弃修改并继续',
+      okType: 'danger',
+      cancelText: '返回提交',
+      onOk: action,
+    });
+  };
+
   const clearStagedCell = (rowKey: string, colName: string) => {
     setInlineEdits((prev) => {
       if (!prev[rowKey]) return prev;
@@ -771,7 +786,11 @@ export const DataBrowser: React.FC = () => {
             >
               <Button icon={<DownloadOutlined />}>导出当前页</Button>
             </Dropdown>
-            <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void fetchRows()}>
+            <Button
+              icon={<ReloadOutlined />}
+              loading={loading}
+              onClick={() => runWithUnsavedGuard(() => void fetchRows())}
+            >
               刷新
             </Button>
           </Space>
@@ -890,12 +909,15 @@ export const DataBrowser: React.FC = () => {
             showTotal: (t) => `共 ${t} 条记录`,
           }}
           onChange={(pagination, _filters, sorter) => {
-            setPage(pagination.current ?? 1);
-            setPageSize(pagination.pageSize ?? 20);
-            if (!Array.isArray(sorter) && sorter.field) {
-              setOrderBy(sorter.order ? String(sorter.field) : undefined);
-              setOrderDir(sorter.order === 'descend' ? 'DESC' : 'ASC');
-            }
+            const applyChange = () => {
+              setPage(pagination.current ?? 1);
+              setPageSize(pagination.pageSize ?? 20);
+              if (!Array.isArray(sorter) && sorter.field) {
+                setOrderBy(sorter.order ? String(sorter.field) : undefined);
+                setOrderDir(sorter.order === 'descend' ? 'DESC' : 'ASC');
+              }
+            };
+            runWithUnsavedGuard(applyChange);
           }}
           columns={[
             ...columns.map((colName) => {

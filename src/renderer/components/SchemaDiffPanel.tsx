@@ -92,6 +92,9 @@ export const SchemaDiffPanel: React.FC = () => {
     setSourceConnId(activeConnectionId ?? undefined);
     setSourceDb(activeDatabase ?? undefined);
     setTargetConnId(activeConnectionId ?? undefined);
+    setTargetDb(undefined);
+    setSelectedTableNames([]);
+    setSearchText('');
     setReport(null);
   }, [activeConnectionId, activeDatabase]);
 
@@ -106,16 +109,22 @@ export const SchemaDiffPanel: React.FC = () => {
       .catch(() => setSourceDbs([]));
   }, [sourceConnId]);
 
-  // Load target DBs
+  // Load target DBs (auto-pick 'main' for SQLite cross-file comparison)
   useEffect(() => {
     if (!targetConnId) {
       setTargetDbs([]);
       return;
     }
+    const targetProfile = connections.find((c) => c.id === targetConnId);
     void unwrap(getApi().mysql.listDatabases(targetConnId))
-      .then((dbs) => setTargetDbs(dbs))
+      .then((dbs) => {
+        setTargetDbs(dbs);
+        if (targetProfile?.type === 'sqlite' && dbs.some((d) => d.name === 'main')) {
+          setTargetDb('main');
+        }
+      })
       .catch(() => setTargetDbs([]));
-  }, [targetConnId]);
+  }, [targetConnId, connections]);
 
   const targetConn = connections.find((c) => c.id === targetConnId);
 

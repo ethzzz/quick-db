@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, nativeTheme, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { registerIpcHandlers } from '@main/ipc/handlers';
 import { adapterRegistry } from '@main/adapters';
 import { sshTunnelManager } from '@main/ssh/tunnelManager';
+import { settingsStore } from '@main/storage/settingsStore';
 import { updaterService } from '@main/updater';
 
 function appendCrashLog(kind: string, err: unknown): void {
@@ -34,6 +35,9 @@ function resolveAppIcon(): string | undefined {
 
 function createWindow(): void {
   const iconPath = resolveAppIcon();
+  const savedTheme = settingsStore.get().themeMode;
+  const startDark =
+    savedTheme === 'dark' || (savedTheme === 'system' && nativeTheme.shouldUseDarkColors);
 
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -41,7 +45,7 @@ function createWindow(): void {
     minWidth: 1120,
     minHeight: 720,
     title: 'QuickDB — 可视化数据库快捷工作台',
-    backgroundColor: '#f5f7fb',
+    backgroundColor: startDark ? '#0b1120' : '#f4f6fa',
     icon: iconPath,
     show: false,
     webPreferences: {
@@ -111,7 +115,8 @@ function createWindow(): void {
               message: `QuickDB v${app.getVersion()}`,
               detail: [
                 '面向 Windows 桌面端的点选表单式多数据源开发工作台',
-                '已支持：MySQL（建表/改表/造数/CRUD）与 Redis（五种类型/TTL/造数/CLI）',
+                '已支持：MySQL / PostgreSQL / SQLite / Redis（含通用 SSH 隧道跳板机）',
+                '核心特性：建表改表、智能造数、表单 CRUD、Schema Diff、ER 图与数据字典',
                 '',
                 `本地配置目录：${app.getPath('userData')}`,
               ].join('\n'),

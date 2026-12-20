@@ -132,9 +132,14 @@ export const SqlPreviewModal: React.FC<SqlPreviewModalProps> = ({
             </Typography.Text>
             <Input
               status={typedConfirm && confirmDisabled ? 'error' : undefined}
-              placeholder={`请输入 ${expectedPhrase}`}
+              placeholder={`请输入 ${expectedPhrase}，按 Enter 确认提交`}
               value={typedConfirm}
               onChange={(e) => setTypedConfirm(e.target.value)}
+              onPressEnter={() => {
+                if (!confirmDisabled && !loading) {
+                  void onConfirm();
+                }
+              }}
             />
           </div>
         )}

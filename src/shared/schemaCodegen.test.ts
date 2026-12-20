@@ -29,6 +29,33 @@ describe('schemaCodegen', () => {
     expect(byName.pay_time.type).toBe('DATETIME');
     expect(byName.extra_meta.type).toBe('JSON');
     expect(byName.created_at.defaultValue).toBe('CURRENT_TIMESTAMP');
+
+    // PostgreSQL dialect adaptation
+    const pgRes = inferColumnsFromJson(
+      sample,
+      { convertSnakeCase: true, ensurePrimaryKeyId: true, appendTimestamps: true },
+      'postgres'
+    );
+    const pgByName = Object.fromEntries(pgRes.columns.map((c) => [c.name, c]));
+    expect(pgByName.id.type).toBe('BIGSERIAL');
+    expect(pgByName.total_amount.type).toBe('NUMERIC');
+    expect(pgByName.is_paid.type).toBe('BOOLEAN');
+    expect(pgByName.is_paid.defaultValue).toBe('false');
+    expect(pgByName.pay_time.type).toBe('TIMESTAMPTZ');
+    expect(pgByName.extra_meta.type).toBe('JSONB');
+
+    // SQLite dialect adaptation
+    const sqliteRes = inferColumnsFromJson(
+      sample,
+      { convertSnakeCase: true, ensurePrimaryKeyId: true, appendTimestamps: true },
+      'sqlite'
+    );
+    const sqByName = Object.fromEntries(sqliteRes.columns.map((c) => [c.name, c]));
+    expect(sqByName.id.type).toBe('INTEGER');
+    expect(sqByName.order_no.type).toBe('TEXT');
+    expect(sqByName.total_amount.type).toBe('NUMERIC');
+    expect(sqByName.is_paid.type).toBe('INTEGER');
+    expect(sqByName.extra_meta.type).toBe('JSON');
   });
 
   it('generates TypeScript, Go, Java, and Python entity code from TableSchema', () => {

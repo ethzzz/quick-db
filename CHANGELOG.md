@@ -2,6 +2,20 @@
 
 All notable changes to **QuickDB** will be documented in this file.
 
+## [1.6.1] - 2026-12-20
+
+本小版本聚焦**现有功能的细节打磨、边界修复与文档同步**，进一步提升多引擎日常使用的顺滑度与可靠性。
+
+### Fixed
+- **修复「JSON 反推建表」在 PostgreSQL / SQLite 下仍生成 MySQL 类型的问题**：现根据当前连接方言自动适配原生类型（PostgreSQL 自动映射为 `BIGSERIAL / BOOLEAN / NUMERIC / TIMESTAMPTZ / JSONB`；SQLite 自动映射为 `INTEGER / NUMERIC / TEXT / JSON`），并清除无符号与 `ON UPDATE` 等 MySQL 专属标记。
+- **修复切换不同引擎连接时 SQL 控制台默认语句与 Schema Diff 目标库残留问题**：切换连接时若未输入自定义 SQL，自动切换为对应引擎的示例语句；Schema Diff 切换连接时清空旧目标库与筛选状态，SQLite 跨文件对比自动选中 `main` 库。
+- **修复深色模式下启动窗口短暂白屏闪烁问题**：主进程创建 `BrowserWindow` 时自动读取当前深浅色主题设置并匹配原生初始背景色（`#0b1120` / `#f4f6fa`）。
+
+### Changed
+- **数据浏览新增未提交原地编辑防丢保护**：当表格中存在尚未提交的双击原地修改时，点击翻页、排序或刷新前将弹出确认提示，避免误操作丢失暂存修改。
+- **生产环境高危二次确认弹窗支持回车提交**：在 `SqlPreviewModal` 输入完整确认词后可直接按 `Enter` 执行，减少鼠标切换。
+- **全端文案与仓库首页文档同步**：更新欢迎页、表设计器空态、设置中心（修复旧版号回退值与分页标签）、「关于 QuickDB」弹窗以及 [README.md](README.md)，完整覆盖 MySQL / PostgreSQL / SQLite / Redis 四大引擎与核心特性。
+
 ## [1.6.0] - 2026-12-20
 
 **中版本重磅升级**：正式新增 **SQLite 本地数据库全功能支持**！基于 Electron 内置 `node:sqlite` 原生引擎实现零额外安装包体积、零服务部署、开箱即用，完整打通 QuickDB 全部可视化建表、造数、表单增删改查、ER 关系图、跨库对比与数据字典能力。
